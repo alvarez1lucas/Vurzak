@@ -1,0 +1,93 @@
+using UnityEngine;
+using UnityEngine.AI;
+using Game.Core;
+
+namespace Game.Gameplay
+{
+    [RequireComponent(typeof(NavMeshAgent), typeof(AbilityController),
+                      typeof(TeamMember))]
+    [RequireComponent(typeof(Health))]
+    public class EnemyNavAI : MonoBehaviour
+    {
+        [SerializeField] private float aggroRange = 10f;
+        [SerializeField] private float attackRange = 1.5f;
+        [SerializeField] private float retargetInterval = 0.25f;
+        [SerializeField] private bool startAsleep = false;
+        
+        private NavMeshAgent agent;
+        private AbilityController abilities;
+        private TeamMember team;
+        private Health health;
+        private IExternalForceReceiver forces; // opcional (EnemyExternalForce)
+        private Transform target;
+        private float nextRetarget;
+
+        private void Awake()
+        {
+            agent = GetComponent<NavMeshAgent>();
+            abilities = GetComponent<AbilityController>();
+            team = GetComponent<TeamMember>();
+            health = GetComponent<Health>();
+            forces = GetComponent<IExternalForceReceiver>();
+
+            agent.updateRotation = true;
+            agent.updateUpAxis = false; // mundo plano, sin inclinarse en rampas
+            IsAwake = !startAsleep;
+        }
+
+        private void Update()
+        {
+            if (!agent.enabled || !agent.isOnNavMesh) return;
+            bool held = forces != null && (forces.IsForced || forces.IsStunned); // empujado o congelado
+            if (health.IsDead || !IsAwake || held) { agent.isStopped = true; return; }
+
+            if (Time.time >= nextRetarget)
+            {
+                nextRetarget = Time.time + retargetInterval;
+                target = FindTarget();
+            }
+
+            if (target == null) { agent.isStopped = true; return; }
+
+            float dist = Vector3.Distance(transform.position, target.position);
+
+            if (dist > attackRange * 0.8f)
+            {
+                agent.isStopped = false;
+                agent.SetDestination(target.position);
+            }
+            else
+            {
+                agent.isStopped = true;
+                Vector3 dir = target.position - transform.position;
+                dir.y = 0f;
+                if (dir.sqrMagnitude > 0.0001f) transform.rotation = Quaternion.LookRotation(dir);
+            }
+
+            if (dist <= attackRange)
+            {
+                Vector3 dir = target.position - transform.position;
+                dir.y = 0f;
+                abilities.TryUse(0, dir.normalized);
+            }
+        }
+
+        private Transform FindTarget()
+        {
+            Transform best = null;
+            float bestDist = aggroRange;
+            foreach (var other in TeamMember.All)
+            {
+                if (!TeamMember.AreHostile(team, other)) continue;
+                if (other.TryGetComponent(out Health h) && h.IsDead) continue;
+                float d = Vector3.Distance(transform.position, other.transform.position);
+                if (d < bestDist) { bestDist = d; best = other.transform; }
+            }
+            return best;
+        }
+        
+        public bool IsAwake { get; private set; } = true;
+
+        public void WakeUp() => IsAwake = true;
+    }
+}
