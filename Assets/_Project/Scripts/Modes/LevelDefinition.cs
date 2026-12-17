@@ -26,8 +26,9 @@ namespace Game.Modes
         [Header("Decoración")]
         [Tooltip("Metros cuadrados de sala por cada escombro suelto (más bajo = más denso). " +
                  "Las estructuras (columnas, ruinas, anillos) van aparte, por plantilla.")]
-        public float decorAreaPerProp = 220f;
-        public int maxDecorPerRoom = 10;
+        public float decorAreaPerProp = 550f;
+        [Tooltip("Pocos a propósito: el interés de la sala lo dan las estructuras y, más adelante, las mecánicas de mapa.")]
+        public int maxDecorPerRoom = 4;
 
         [Header("Pasillos")]
         public float corridorWidth = 4f;
