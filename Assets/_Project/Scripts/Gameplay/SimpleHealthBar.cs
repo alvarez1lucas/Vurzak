@@ -20,12 +20,14 @@ namespace Game.Gameplay
             health = GetComponent<Health>();
             cam = Camera.main;
 
-            var canvasGO = new GameObject("HealthBarCanvas");
+            // Se crea ya con RectTransform: agregar un Canvas reemplaza el Transform común por uno nuevo,
+            // y una referencia guardada antes quedaría apuntando a un objeto destruido.
+            var canvasGO = new GameObject("HealthBarCanvas", typeof(RectTransform));
             canvasGO.transform.SetParent(transform, false);
             canvasGO.transform.localPosition = offset;
-            canvasTransform = canvasGO.transform;
 
             var canvas = canvasGO.AddComponent<Canvas>();
+            canvasTransform = canvasGO.transform;
             canvas.renderMode = RenderMode.WorldSpace;
             canvasGO.AddComponent<CanvasScaler>();
 

@@ -230,7 +230,13 @@ namespace Game.Modes
             var spawnPoints = isStart ? new List<Transform>() : CreateSpawnPoints(room, isFinal);
             Decorate(room, spawnPoints, isStart);
 
-            if (isStart || def.enemyPrefab == null) return; // la sala inicial no tiene enemigos ni puertas que se traben
+            // La sala inicial no tiene enemigos: sin DungeonRoom nadie abriría sus puertas, así que se quitan.
+            if (isStart || def.enemyPrefab == null)
+            {
+                foreach (var door in room.Doors) DestroyImmediate(door.gameObject);
+                room.Doors.Clear();
+                return;
+            }
 
             var spawnerGO = new GameObject("Spawner");
             spawnerGO.transform.SetParent(room.Root, false);

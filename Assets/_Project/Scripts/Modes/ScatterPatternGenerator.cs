@@ -85,7 +85,8 @@ namespace Game.Modes
                 placed++;
             }
 
-            if (placed < targetCount)
+            // Quedar un poco corto es normal en salas chicas; solo se avisa si falta más de la mitad.
+            if (placed < targetCount / 2)
             {
                 Debug.LogWarning($"[ScatterPatternGenerator] Solo se pudieron colocar {placed}/{targetCount}. " +
                                   "El área es chica para esa densidad, o minDistanceBetweenItems es muy grande.", this);
