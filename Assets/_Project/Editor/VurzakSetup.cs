@@ -25,12 +25,13 @@ namespace Game.EditorTools
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
 
-            var player = EnsurePlayerPrefab();
-            if (player == null) return;
-            var level = EnsureLevel();
-            if (level == null) return;
+            if (EnsurePlayerPrefab() == null || EnsureLevel() == null) return;
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            // Se cargan después de cambiar de escena: el cambio descarga los assets que no estén en uso
+            // y las referencias de antes quedan vacías.
+            var player = AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPrefabPath);
+            var level = AssetDatabase.LoadAssetAtPath<LevelDefinition>(LevelPath);
             var bootstrap = new GameObject("GameBootstrap").AddComponent<GameBootstrap>();
             var so = new SerializedObject(bootstrap);
             so.FindProperty("level").objectReferenceValue = level;

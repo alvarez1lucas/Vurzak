@@ -148,7 +148,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 051d8166952e77e4bb7ee5dc05ca8fd0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Game.Modes.GameBootstrap
-  level: {fileID: 0}
+  level: {fileID: 11400000, guid: 0af9db5e2a0dd6f49a398d6b7b8c7094, type: 2}
   playerPrefab: {fileID: 2978701703748262952, guid: 4d79d8d9a0591954a903c7c07e555ebd, type: 3}
   seedOverride: 0
   cameraOffset: {x: 0, y: 10, z: -10}
