@@ -18,6 +18,11 @@ namespace Game.Modes
         [Tooltip("Opcional (ej. PathSegment). Si está vacío se usa un cubo con el material del piso.")]
         public GameObject corridorFloorPrefab;
 
+        [Header("Estructuras (columnas, ruinas)")]
+        public Material structureMaterial;
+        [Tooltip("Opcional: prefab de columna (pivote en la base). Si está vacío se usa un cilindro.")]
+        public GameObject columnPrefab;
+
         [Header("Puertas")]
         public Material doorMaterial;
 

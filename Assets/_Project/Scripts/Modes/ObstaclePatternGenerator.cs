@@ -25,7 +25,7 @@ namespace Game.Modes
         [SerializeField] private float zigzagAmplitude = 2f; // Zigzag
         [SerializeField] private float spiralTurns = 2f;   // Spiral
 
-        [Header("Entradas (para Ring)")]
+        [Header("Entradas (para Ring y Oval)")]
         [Tooltip("Cantidad de aberturas distribuidas parejo en el anillo. 0 = anillo cerrado.")]
         [SerializeField] private int entranceCount = 4;
         [SerializeField] private float entranceWidthDegrees = 20f;
@@ -50,7 +50,20 @@ namespace Game.Modes
             spacing = shapeRadius / Mathf.Max(1, amount / 4);
             entranceCount = entrances;
             entranceWidthDegrees = entranceWidth;
+            radiusZ = shapeRadius;
         }
+
+        /// Igual que Configure, más el radio en Z (Oval), los grados del arco (Arc) y la orientación.
+        public void Configure(GameObject[] items, ShapePattern shape, int amount, float shapeRadius, float shapeRadiusZ,
+                              float arcAngle, int entrances, float entranceWidth, bool outward)
+        {
+            Configure(items, shape, amount, shapeRadius, entrances, entranceWidth);
+            radiusZ = shapeRadiusZ;
+            arcDegrees = arcAngle;
+            faceOutward = outward;
+        }
+
+        private bool IsHollow => pattern == ShapePattern.Ring || pattern == ShapePattern.Oval;
 
         [ContextMenu("Generate")]
         public void Generate() => Generate(new SeededRandom(SeededRandom.NewSeed()));
@@ -71,7 +84,7 @@ namespace Game.Modes
 
             for (int i = 0; i < count; i++)
             {
-                if (pattern == ShapePattern.Ring && IsInEntranceGap(i)) continue;
+                if (IsHollow && IsInEntranceGap(i)) continue;
 
                 Vector3 localPos = GetLocalPosition(i);
                 PlaceInstance(container, localPos);
@@ -206,7 +219,7 @@ namespace Game.Modes
             Gizmos.color = Color.cyan;
             for (int i = 0; i < Mathf.Min(count, 200); i++)
             {
-                if (pattern == ShapePattern.Ring && IsInEntranceGap(i)) continue;
+                if (IsHollow && IsInEntranceGap(i)) continue;
                 Vector3 p = transform.TransformPoint(GetLocalPosition(i));
                 Gizmos.DrawWireSphere(p, 0.3f);
             }

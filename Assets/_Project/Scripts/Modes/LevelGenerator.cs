@@ -31,7 +31,6 @@ namespace Game.Modes
         private const string ContainerName = "Level_Generated";
         private const string PlayerSpawnName = "PlayerSpawn";
         private const float FloorThickness = 0.2f;
-        private const float CenterShapeScale = 0.4f; // radio de la figura central / medio lado interior
 
         private static readonly Vector2Int[] Directions =
             { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
@@ -228,8 +227,14 @@ namespace Game.Modes
                             room.Exits.ToArray(), exitWidth);
             walls.Generate(rng);
 
-            var spawnPoints = isStart ? new List<Transform>() : CreateSpawnPoints(room, isFinal);
-            Decorate(room, spawnPoints, isStart);
+            // Primero las estructuras (columnas, ruinas, anillos): marcan lo ocupado.
+            // Después los spawns y unos pocos escombros, esquivando todo eso.
+            var layout = new RoomLayoutBuilder(room.Root, room.Center, InnerHalfX(room), InnerHalfZ(room), rng, theme);
+            layout.Build(isStart);
+            var footprints = new List<Vector4>(layout.Footprints);
+
+            var spawnPoints = isStart ? new List<Transform>() : CreateSpawnPoints(room, isFinal, footprints);
+            Decorate(room, spawnPoints, footprints, isStart);
 
             var encounters = isStart || def.enemyPrefab == null
                 ? new List<RoomEncounter>()
@@ -333,21 +338,22 @@ namespace Game.Modes
             return nest;
         }
 
-        private List<Transform> CreateSpawnPoints(Room room, bool isFinal)
+        private List<Transform> CreateSpawnPoints(Room room, bool isFinal, List<Vector4> footprints)
         {
             var parent = new GameObject("SpawnPoints").transform;
             parent.SetParent(room.Root, false);
 
             int count = rng.Range(def.spawnPointsPerRoom.x, def.spawnPointsPerRoom.y + 1) + (isFinal ? 2 : 0);
-            float hx = room.HalfX - def.edgeInset - 2f;
-            float hz = room.HalfZ - def.edgeInset - 2f;
+            float hx = InnerHalfX(room);
+            float hz = InnerHalfZ(room);
             var points = new List<Transform>();
 
-            for (int attempt = 0; points.Count < count && attempt < count * 30; attempt++)
+            for (int attempt = 0; points.Count < count && attempt < count * 40; attempt++)
             {
                 var pos = room.Center + new Vector3(rng.Range(-hx, hx), 0f, rng.Range(-hz, hz));
                 if (IsNear(pos, room.Exits, 5f) || IsNear(pos, points, 2.5f)) continue;
-                if (FlatDistance(pos, room.Center) < CenterClearRadius(room)) continue; // el centro es para la decoración
+                // Ni dentro ni pegado a una estructura (un nido ahí taparía el paso).
+                if (IsInsideFootprint(pos, footprints, 1.5f)) continue;
 
                 var point = new GameObject($"SP_{points.Count}").transform;
                 point.SetParent(parent, false);
@@ -357,47 +363,38 @@ namespace Game.Modes
             return points;
         }
 
-        private void Decorate(Room room, List<Transform> keepClear, bool isStart)
+        /// Pocos escombros sueltos, fuera de las estructuras, las puertas, los spawns y los ejes puerta-centro.
+        private void Decorate(Room room, List<Transform> keepClear, List<Vector4> footprints, bool isStart)
         {
-            var prefabs = theme.DecorOrWalls;
+            float innerX = InnerHalfX(room) * 2f;
+            float innerZ = InnerHalfZ(room) * 2f;
+            float areaPerProp = def.decorAreaPerProp * (isStart ? 2f : 1f); // la inicial, más despejada
+            int count = Mathf.Min(Mathf.RoundToInt(innerX * innerZ / areaPerProp), def.maxDecorPerRoom);
+            if (count <= 0) return;
+
             var clear = new List<Transform>(room.Exits);
             clear.AddRange(keepClear);
+
+            // Zonas bloqueadas: estructuras + una hilera de círculos sobre cada eje puerta-centro.
+            var blocked = new List<Vector4>(footprints);
+            blocked.Add(new Vector4(room.Center.x, room.Center.y, room.Center.z, 4f));
+            foreach (var exit in room.Exits)
+            {
+                for (float t = 0.15f; t < 1f; t += 0.15f)
+                {
+                    Vector3 p = Vector3.Lerp(room.Center, exit.position, t);
+                    blocked.Add(new Vector4(p.x, p.y, p.z, 3f));
+                }
+            }
 
             var decor = new GameObject("Decor");
             decor.transform.SetParent(room.Root, false);
             decor.transform.position = room.Center;
 
-            float innerX = (room.HalfX - def.edgeInset - 2f) * 2f;
-            float innerZ = (room.HalfZ - def.edgeInset - 2f) * 2f;
-            float minHalf = Mathf.Min(innerX, innerZ) * 0.5f;
-
-            // Sala inicial y ~mitad de las demás: escombros dispersos. El resto: una forma en el centro.
-            if (isStart || rng.Value < 0.5f)
-            {
-                if (isStart) clear.Add(room.Root); // el centro (spawn del jugador) libre
-                var scatter = decor.AddComponent<ScatterPatternGenerator>();
-                float areaPerProp = def.decorAreaPerProp * (isStart ? 2f : 1f); // la inicial, más despejada
-                int count = Mathf.Clamp(Mathf.RoundToInt(innerX * innerZ / areaPerProp), 2, def.maxDecorPerRoom);
-                scatter.Configure(prefabs, new Vector2(innerX, innerZ), count, 4f, clear.ToArray(), 3.5f);
-                scatter.Generate(rng);
-            }
-            else
-            {
-                var shapes = new[] { ShapePattern.Ring, ShapePattern.Circle, ShapePattern.Cross, ShapePattern.Arc };
-                var shape = rng.Pick(shapes);
-                // La cantidad de rocas acompaña al tamaño de la figura: ~una cada 2.2 m de contorno.
-                float radius = minHalf * CenterShapeScale;
-                int aroundCount = Mathf.Max(8, Mathf.RoundToInt(2f * Mathf.PI * radius / 2.2f));
-                int amount = shape switch
-                {
-                    ShapePattern.Arc => Mathf.Max(5, aroundCount / 2),
-                    ShapePattern.Cross => 4 * Mathf.Max(2, Mathf.RoundToInt(radius / 2.5f)),
-                    _ => aroundCount,
-                };
-                var pattern = decor.AddComponent<ObstaclePatternGenerator>();
-                pattern.Configure(prefabs, shape, amount, radius, entrances: 4, entranceWidth: 45f);
-                pattern.Generate(rng);
-            }
+            var scatter = decor.AddComponent<ScatterPatternGenerator>();
+            scatter.Configure(theme.DecorOrWalls, new Vector2(innerX, innerZ), count, 5f, clear.ToArray(), 3.5f);
+            scatter.SetBlockedAreas(blocked.ToArray());
+            scatter.Generate(rng);
         }
 
         // ---------- Pasillos y puertas ----------
@@ -527,10 +524,15 @@ namespace Game.Modes
             return child;
         }
 
-        private float CenterClearRadius(Room room)
+        /// Medio lado utilizable de la sala (sin la franja de las paredes).
+        private float InnerHalfX(Room room) => room.HalfX - def.edgeInset - 2f;
+        private float InnerHalfZ(Room room) => room.HalfZ - def.edgeInset - 2f;
+
+        private static bool IsInsideFootprint(Vector3 pos, List<Vector4> footprints, float margin)
         {
-            float minHalf = Mathf.Min(room.HalfX, room.HalfZ) - def.edgeInset - 2f;
-            return minHalf * CenterShapeScale + 2f;
+            foreach (var f in footprints)
+                if (FlatDistance(pos, new Vector3(f.x, f.y, f.z)) < f.w + margin) return true;
+            return false;
         }
 
         private static float FlatDistance(Vector3 a, Vector3 b) => Vector2.Distance(new Vector2(a.x, a.z), new Vector2(b.x, b.z));

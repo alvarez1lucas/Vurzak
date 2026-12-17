@@ -18,5 +18,7 @@ MonoBehaviour:
   - {fileID: 482087673429960965, guid: 3dab47dfaed06054f916b4b21ddd54b3, type: 3}
   decorPrefabs: []
   corridorFloorPrefab: {fileID: 5905044033181691, guid: 3afb412ce9bdf3c49b76ea1ebbf563b0, type: 3}
+  structureMaterial: {fileID: 2100000, guid: 469c8dac7312fd149a9d6d9cc99efe9c, type: 2}
+  columnPrefab: {fileID: 0}
   doorMaterial: {fileID: 0}
   nestMaterial: {fileID: 2100000, guid: 009260b1391285b4eb701bbcb17989a2, type: 2}

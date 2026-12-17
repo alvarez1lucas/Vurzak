@@ -37,6 +37,12 @@ namespace Game.Modes
 
         private SeededRandom rng;
 
+        // Zonas ocupadas (estructuras de la sala): xyz = centro en el mundo, w = radio.
+        private Vector4[] blockedAreas = System.Array.Empty<Vector4>();
+
+        /// Evita colocar objetos dentro de estas zonas (ej. ruinas, anillos, columnas ya ubicadas).
+        public void SetBlockedAreas(Vector4[] areas) => blockedAreas = areas ?? System.Array.Empty<Vector4>();
+
         /// Configuración desde código (LevelGenerator): área rectangular centrada en este objeto.
         public void Configure(GameObject[] items, Vector2 size, int count, float minDistance,
                               Transform[] keepClear, float clearRadius)
@@ -114,8 +120,14 @@ namespace Game.Modes
 
         private bool IsTooCloseToExclusionZones(Vector3 candidateLocal)
         {
-            if (keepClearOf == null) return false;
             Vector3 worldPos = transform.TransformPoint(candidateLocal);
+            foreach (var area in blockedAreas)
+            {
+                Vector2 d = new Vector2(worldPos.x - area.x, worldPos.z - area.z);
+                if (d.magnitude < area.w) return true;
+            }
+
+            if (keepClearOf == null) return false;
             foreach (var zone in keepClearOf)
             {
                 if (zone == null) continue;

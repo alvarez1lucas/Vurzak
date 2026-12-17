@@ -19,6 +19,7 @@ namespace Game.Gameplay
         private TeamMember team;
         private Health health;
         private IExternalForceReceiver forces; // opcional (EnemyExternalForce)
+        private StatBlock stats;               // la velocidad sale de MoveSpeed (items, brea, tipos de enemigo)
         private Transform target;
         private float nextRetarget;
 
@@ -29,6 +30,11 @@ namespace Game.Gameplay
             team = GetComponent<TeamMember>();
             health = GetComponent<Health>();
             forces = GetComponent<IExternalForceReceiver>();
+            if (TryGetComponent(out stats))
+            {
+                ApplyMoveSpeed();
+                stats.StatChanged += OnStatChanged;
+            }
 
             agent.updateRotation = true;
             agent.updateUpAxis = false; // mundo plano, sin inclinarse en rampas
@@ -71,6 +77,18 @@ namespace Game.Gameplay
                 abilities.TryUse(0, dir.normalized);
             }
         }
+
+        private void OnDestroy()
+        {
+            if (stats != null) stats.StatChanged -= OnStatChanged;
+        }
+
+        private void OnStatChanged(StatType stat)
+        {
+            if (stat == StatType.MoveSpeed) ApplyMoveSpeed();
+        }
+
+        private void ApplyMoveSpeed() => agent.speed = stats.Get(StatType.MoveSpeed);
 
         private Transform FindTarget()
         {
