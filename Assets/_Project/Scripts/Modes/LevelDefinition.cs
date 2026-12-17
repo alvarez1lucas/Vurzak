@@ -17,11 +17,16 @@ namespace Game.Modes
         public int roomCount = 8;
         public Vector2Int gridSize = new Vector2Int(4, 3);
         [Tooltip("Distancia entre centros de salas vecinas. Debe superar el tamaño máximo de sala + 4.")]
-        public float cellSize = 34f;
-        public Vector2 roomSizeRange = new Vector2(16f, 24f);
+        public float cellSize = 62f;
+        public Vector2 roomSizeRange = new Vector2(40f, 56f);
         [Tooltip("Probabilidad de unir dos salas vecinas que el árbol no unió (genera caminos alternativos).")]
         [Range(0f, 1f)] public float loopChance = 0.15f;
         public float edgeInset = 1f;
+
+        [Header("Decoración")]
+        [Tooltip("Metros cuadrados de sala por cada objeto de decoración suelto (más bajo = más denso).")]
+        public float decorAreaPerProp = 60f;
+        public int maxDecorPerRoom = 40;
 
         [Header("Pasillos")]
         public float corridorWidth = 4f;
@@ -33,7 +38,21 @@ namespace Game.Modes
         [Header("Enemigos")]
         public GameObject enemyPrefab;
         public DifficultyConfig difficulty;
-        public Vector2Int spawnPointsPerRoom = new Vector2Int(3, 5);
+        public Vector2Int spawnPointsPerRoom = new Vector2Int(6, 10);
+        [Tooltip("Multiplica la oleada base del DifficultyConfig. La sala final usa el doble.")]
+        public float waveSizeMultiplier = 2f;
+
+        [Header("Nidos de monstruos (estilo Gauntlet)")]
+        [Tooltip("Probabilidad de que una sala (no inicial ni final) tenga nidos en vez de una oleada.")]
+        [Range(0f, 1f)] public float nestRoomChance = 0.5f;
+        public Vector2Int nestsPerRoom = new Vector2Int(2, 3);
+        [Tooltip("Nidos extra en la sala final, además de su oleada.")]
+        public int finalRoomNests = 2;
+        public float nestHealth = 150f;
+        public float nestSpawnInterval = 3f;
+        public int nestMaxAlive = 4;
+        [Tooltip("Distancia mínima entre nidos de una misma sala.")]
+        public float nestMinSpacing = 10f;
 
         /// Devuelve un texto con el problema, o null si la definición es válida.
         public string Validate()

@@ -21,6 +21,9 @@ namespace Game.Modes
         [Header("Puertas")]
         public Material doorMaterial;
 
+        [Header("Nidos de monstruos")]
+        public Material nestMaterial;
+
         public GameObject[] DecorOrWalls => decorPrefabs != null && decorPrefabs.Length > 0 ? decorPrefabs : wallRockPrefabs;
     }
 }

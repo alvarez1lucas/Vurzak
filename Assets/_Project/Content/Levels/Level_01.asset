@@ -17,8 +17,8 @@ MonoBehaviour:
   theme: {fileID: 11400000, guid: 05d3516f490b4fe489e2a079edda9790, type: 2}
   roomCount: 8
   gridSize: {x: 4, y: 3}
-  cellSize: 34
-  roomSizeRange: {x: 16, y: 24}
+  cellSize: 62
+  roomSizeRange: {x: 40, y: 56}
   loopChance: 0.15
   edgeInset: 1
   corridorWidth: 4
@@ -26,4 +26,4 @@ MonoBehaviour:
   doorHeight: 3
   enemyPrefab: {fileID: 7700427364393950508, guid: 66e23ce198e9c97489c50da3b221f04d, type: 3}
   difficulty: {fileID: 11400000, guid: ff82d4cbae47ba240a7645a9bd6d1a72, type: 2}
-  spawnPointsPerRoom: {x: 3, y: 5}
+  spawnPointsPerRoom: {x: 6, y: 10}

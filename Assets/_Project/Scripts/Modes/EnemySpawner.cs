@@ -6,13 +6,17 @@ using Game.Gameplay;
 
 namespace Game.Modes
 {
-    /// Genera enemigos escalados por cantidad de jugadores y avisa cuando mueren todos.
-    public class EnemySpawner : MonoBehaviour
+    /// Oleada: genera enemigos escalados por cantidad de jugadores y avisa cuando mueren todos.
+    public class EnemySpawner : RoomEncounter
     {
         [SerializeField] private GameObject enemyPrefab;
         [SerializeField] private Transform[] spawnPoints;
         [SerializeField] private DifficultyConfig difficulty;
         [SerializeField] private bool spawnOnStart = true;
+        [Tooltip("Multiplica la cantidad de enemigos que da el DifficultyConfig (salas grandes = oleadas grandes).")]
+        [SerializeField] private float waveSizeMultiplier = 1f;
+        [Tooltip("Rango de detección mínimo de los enemigos que aparecen. 0 = el del prefab.")]
+        [SerializeField] private float alertRange = 0f;
 
         private readonly List<GameObject> spawned = new List<GameObject>();
         private bool hasSpawned;
@@ -29,16 +33,20 @@ namespace Game.Modes
             }
         }
 
-        public bool HasSpawned => hasSpawned;
-        public bool IsCleared => hasSpawned && AliveCount == 0;
+        public override bool HasStarted => hasSpawned;
+        public override bool IsCleared => hasSpawned && AliveCount == 0;
+        public override void Begin() => SpawnWave();
 
         /// Configuración desde código (LevelGenerator).
-        public void Configure(GameObject prefab, Transform[] points, DifficultyConfig config, bool spawnAtStart)
+        public void Configure(GameObject prefab, Transform[] points, DifficultyConfig config, bool spawnAtStart,
+                              float sizeMultiplier = 1f, float detectRange = 0f)
         {
             enemyPrefab = prefab;
             spawnPoints = points;
             difficulty = config;
             spawnOnStart = spawnAtStart;
+            waveSizeMultiplier = sizeMultiplier;
+            alertRange = detectRange;
         }
 
         private void Start()
@@ -53,6 +61,7 @@ namespace Game.Modes
             {
                 notified = true;
                 OnAllEnemiesDefeated?.Invoke();
+                NotifyCleared();
             }
         }
 
@@ -70,41 +79,42 @@ namespace Game.Modes
             notified = false;
 
             int playerCount = DifficultyScaler.CountAlivePlayers();
-            int enemyCount = difficulty != null ? difficulty.GetEnemyCount(playerCount) : spawnPoints.Length;
-            float healthMult = difficulty != null ? difficulty.GetHealthMultiplier(playerCount) : 1f;
-            float damageMult = difficulty != null ? difficulty.GetDamageMultiplier(playerCount) : 1f;
+            int baseCount = difficulty != null ? difficulty.GetEnemyCount(playerCount) : spawnPoints.Length;
+            int enemyCount = Mathf.Max(1, Mathf.RoundToInt(baseCount * waveSizeMultiplier));
 
             for (int i = 0; i < enemyCount; i++)
             {
                 Transform point = spawnPoints[i % spawnPoints.Length];
-                var enemy = Instantiate(enemyPrefab, point.position, Quaternion.identity);
-                ApplyScaling(enemy, healthMult, damageMult);
-                spawned.Add(enemy);
+                spawned.Add(SpawnScaled(enemyPrefab, point.position, difficulty, playerCount, alertRange, this));
             }
 
-            Debug.Log($"[EnemySpawner] Jugadores: {playerCount} -> {enemyCount} enemigos " +
-                      $"(x{healthMult:F2} vida, x{damageMult:F2} daño)");
+            Debug.Log($"[EnemySpawner] Jugadores: {playerCount} -> {enemyCount} enemigos");
         }
 
-        private void ApplyScaling(GameObject enemy, float healthMult, float damageMult)
+        /// Crea un enemigo con vida y daño escalados por jugadores. Lo usan las oleadas y los nidos.
+        public static GameObject SpawnScaled(GameObject prefab, Vector3 position, DifficultyConfig difficulty,
+                                             int playerCount, float alertRange, object source)
         {
-            if (!enemy.TryGetComponent(out StatBlock stats)) return;
+            var enemy = Instantiate(prefab, position, Quaternion.identity);
+            float healthMult = difficulty != null ? difficulty.GetHealthMultiplier(playerCount) : 1f;
+            float damageMult = difficulty != null ? difficulty.GetDamageMultiplier(playerCount) : 1f;
+            ApplyScaling(enemy, healthMult, damageMult, source);
+
+            if (alertRange > 0f && enemy.TryGetComponent(out EnemyNavAI ai)) ai.Alert(alertRange);
+            return enemy;
+        }
+
+        /// Suma los bonus de dificultad como modificadores y deja la vida llena.
+        public static void ApplyScaling(GameObject target, float healthMult, float damageMult, object source)
+        {
+            if (!target.TryGetComponent(out StatBlock stats)) return;
 
             if (healthMult > 1f)
-            {
-                stats.AddModifier(new StatModifier(
-                    StatType.MaxHealth, ModifierType.PercentAdd, healthMult - 1f, this));
-            }
+                stats.AddModifier(new StatModifier(StatType.MaxHealth, ModifierType.PercentAdd, healthMult - 1f, source));
             if (damageMult > 1f)
-            {
-                stats.AddModifier(new StatModifier(
-                    StatType.AttackPower, ModifierType.PercentAdd, damageMult - 1f, this));
-            }
+                stats.AddModifier(new StatModifier(StatType.AttackPower, ModifierType.PercentAdd, damageMult - 1f, source));
 
-            if (enemy.TryGetComponent(out Health health))
-            {
-                health.Heal(health.Max);
-            }
+            if (target.TryGetComponent(out Health health)) health.Heal(health.Max);
         }
     }
 }

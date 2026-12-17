@@ -19,3 +19,4 @@ MonoBehaviour:
   decorPrefabs: []
   corridorFloorPrefab: {fileID: 5905044033181691, guid: 3afb412ce9bdf3c49b76ea1ebbf563b0, type: 3}
   doorMaterial: {fileID: 0}
+  nestMaterial: {fileID: 2100000, guid: 009260b1391285b4eb701bbcb17989a2, type: 2}

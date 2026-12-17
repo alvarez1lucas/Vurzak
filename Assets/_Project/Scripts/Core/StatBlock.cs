@@ -53,6 +53,13 @@ namespace Game.Core
         {
             EnsureInit();
             baseValues[stat] = value;
+
+            // También en la lista serializada, para que sobreviva si se configura en el editor (generadores).
+            int index = baseStats.FindIndex(b => b.type == stat);
+            var entry = new BaseStat { type = stat, value = value };
+            if (index >= 0) baseStats[index] = entry;
+            else baseStats.Add(entry);
+
             StatChanged?.Invoke(stat);
         }
 

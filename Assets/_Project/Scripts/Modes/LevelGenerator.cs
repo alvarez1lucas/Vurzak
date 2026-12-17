@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Unity.AI.Navigation;
 using UnityEngine;
+using UnityEngine.AI;
 using Game.Core;
 using Game.Gameplay;
 
@@ -230,18 +231,17 @@ namespace Game.Modes
             var spawnPoints = isStart ? new List<Transform>() : CreateSpawnPoints(room, isFinal);
             Decorate(room, spawnPoints, isStart);
 
-            // La sala inicial no tiene enemigos: sin DungeonRoom nadie abriría sus puertas, así que se quitan.
-            if (isStart || def.enemyPrefab == null)
+            var encounters = isStart || def.enemyPrefab == null
+                ? new List<RoomEncounter>()
+                : CreateEncounters(room, spawnPoints, isFinal);
+
+            // Sin encuentros (ej. la sala inicial) no hay DungeonRoom que abra las puertas: se quitan.
+            if (encounters.Count == 0)
             {
                 foreach (var door in room.Doors) DestroyImmediate(door.gameObject);
                 room.Doors.Clear();
                 return;
             }
-
-            var spawnerGO = new GameObject("Spawner");
-            spawnerGO.transform.SetParent(room.Root, false);
-            var spawners = new List<EnemySpawner> { AddSpawner(spawnerGO, spawnPoints) };
-            if (isFinal) spawners.Add(AddSpawner(spawnerGO, spawnPoints)); // la sala final trae una oleada doble
 
             // El trigger va en un hijo aparte para poder excluirlo del NavMesh sin excluir el piso.
             var logic = new GameObject("RoomLogic");
@@ -255,14 +255,82 @@ namespace Game.Modes
             IgnoreInNavMesh(logic);
 
             var dungeonRoom = logic.AddComponent<DungeonRoom>();
-            dungeonRoom.Configure(spawners.ToArray(), room.Doors.ToArray(), lockWhenEntered: true);
+            dungeonRoom.Configure(encounters.ToArray(), room.Doors.ToArray(), lockWhenEntered: true);
         }
 
-        private EnemySpawner AddSpawner(GameObject host, List<Transform> points)
+        // ---------- Encuentros ----------
+
+        /// Sala normal: oleada de enemigos sueltos o nidos a romper (al azar con la semilla).
+        /// Sala final: oleada doble + nidos.
+        private List<RoomEncounter> CreateEncounters(Room room, List<Transform> spawnPoints, bool isFinal)
         {
-            var spawner = host.AddComponent<EnemySpawner>();
-            spawner.Configure(def.enemyPrefab, points.ToArray(), def.difficulty, spawnAtStart: false);
-            return spawner;
+            var root = new GameObject("Encounters");
+            root.transform.SetParent(room.Root, false);
+
+            // Los enemigos de una sala trabada van por el jugador aunque aparezcan en la otra punta.
+            float alertRange = new Vector2(room.HalfX, room.HalfZ).magnitude * 2f;
+            var encounters = new List<RoomEncounter>();
+
+            bool nestRoom = !isFinal && rng.Value < def.nestRoomChance;
+            if (!nestRoom)
+            {
+                var wave = root.AddComponent<EnemySpawner>();
+                float size = def.waveSizeMultiplier * (isFinal ? 2f : 1f);
+                wave.Configure(def.enemyPrefab, spawnPoints.ToArray(), def.difficulty, spawnAtStart: false, size, alertRange);
+                encounters.Add(wave);
+            }
+
+            int nestCount = isFinal ? def.finalRoomNests
+                          : nestRoom ? rng.Range(def.nestsPerRoom.x, def.nestsPerRoom.y + 1)
+                          : 0;
+            foreach (var position in PickNestPositions(spawnPoints, nestCount))
+                encounters.Add(CreateNest(root.transform, position, alertRange));
+
+            return encounters;
+        }
+
+        /// Elige puntos de spawn separados entre sí (ya están fuera del centro y lejos de las puertas).
+        private List<Vector3> PickNestPositions(List<Transform> spawnPoints, int count)
+        {
+            var chosen = new List<Vector3>();
+            foreach (var point in spawnPoints)
+            {
+                if (chosen.Count >= count) break;
+                bool tooClose = false;
+                foreach (var other in chosen)
+                    if (FlatDistance(point.position, other) < def.nestMinSpacing) { tooClose = true; break; }
+                if (!tooClose) chosen.Add(point.position);
+            }
+            return chosen;
+        }
+
+        private MonsterNest CreateNest(Transform parent, Vector3 floorPosition, float alertRange)
+        {
+            const float radius = 0.8f, halfHeight = 1.2f;
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            go.name = "Nest";
+            go.transform.SetParent(parent, false);
+            go.transform.position = floorPosition + Vector3.up * halfHeight;
+            go.transform.localScale = new Vector3(radius * 2f, halfHeight, radius * 2f);
+            if (theme.nestMaterial != null) go.GetComponent<Renderer>().sharedMaterial = theme.nestMaterial;
+
+            // StatBlock antes que Health: Health lee la vida máxima al despertar.
+            var stats = go.AddComponent<StatBlock>();
+            stats.SetBase(StatType.MaxHealth, def.nestHealth);
+            go.AddComponent<Health>();
+            go.AddComponent<TeamMember>().Team = TeamId.Monsters;
+            go.AddComponent<HitFlash>();
+            go.AddComponent<SimpleHealthBar>();
+
+            // Bloquea el paso mientras existe (carving) y lo libera al romperse; no se hornea en el NavMesh.
+            var obstacle = go.AddComponent<NavMeshObstacle>();
+            obstacle.shape = NavMeshObstacleShape.Capsule;
+            obstacle.carving = true;
+            IgnoreInNavMesh(go);
+
+            var nest = go.AddComponent<MonsterNest>();
+            nest.Configure(def.enemyPrefab, def.difficulty, def.nestSpawnInterval, def.nestMaxAlive, alertRange);
+            return nest;
         }
 
         private List<Transform> CreateSpawnPoints(Room room, bool isFinal)
@@ -308,7 +376,8 @@ namespace Game.Modes
             {
                 if (isStart) clear.Add(room.Root); // el centro (spawn del jugador) libre
                 var scatter = decor.AddComponent<ScatterPatternGenerator>();
-                int count = Mathf.Clamp(Mathf.RoundToInt(innerX * innerZ / (isStart ? 90f : 45f)), 2, 10);
+                float areaPerProp = def.decorAreaPerProp * (isStart ? 2f : 1f); // la inicial, más despejada
+                int count = Mathf.Clamp(Mathf.RoundToInt(innerX * innerZ / areaPerProp), 2, def.maxDecorPerRoom);
                 scatter.Configure(prefabs, new Vector2(innerX, innerZ), count, 4f, clear.ToArray(), 3.5f);
                 scatter.Generate(rng);
             }
@@ -316,9 +385,17 @@ namespace Game.Modes
             {
                 var shapes = new[] { ShapePattern.Ring, ShapePattern.Circle, ShapePattern.Cross, ShapePattern.Arc };
                 var shape = rng.Pick(shapes);
+                // La cantidad de rocas acompaña al tamaño de la figura: ~una cada 2.2 m de contorno.
+                float radius = minHalf * CenterShapeScale;
+                int aroundCount = Mathf.Max(8, Mathf.RoundToInt(2f * Mathf.PI * radius / 2.2f));
+                int amount = shape switch
+                {
+                    ShapePattern.Arc => Mathf.Max(5, aroundCount / 2),
+                    ShapePattern.Cross => 4 * Mathf.Max(2, Mathf.RoundToInt(radius / 2.5f)),
+                    _ => aroundCount,
+                };
                 var pattern = decor.AddComponent<ObstaclePatternGenerator>();
-                pattern.Configure(prefabs, shape, shape == ShapePattern.Ring ? 14 : 8,
-                                  minHalf * CenterShapeScale, entrances: 4, entranceWidth: 45f);
+                pattern.Configure(prefabs, shape, amount, radius, entrances: 4, entranceWidth: 45f);
                 pattern.Generate(rng);
             }
         }

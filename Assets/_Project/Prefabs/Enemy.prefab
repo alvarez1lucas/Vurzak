@@ -216,11 +216,12 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 4b29dc062896a364c96257675939ee0c, type: 3}
-  m_Name: 
+  m_Name:
   m_EditorClassIdentifier: Assembly-CSharp::Game.Gameplay.EnemyNavAI
-  aggroRange: 10
+  aggroRange: 12
   attackRange: 1.5
   retargetInterval: 0.25
+  startAsleep: 0
 --- !u!114 &2830938262283277762
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -272,9 +273,8 @@ MonoBehaviour:
   m_GameObject: {fileID: 7700427364393950508}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4b29dc062896a364c96257675939ee0c, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::Game.Gameplay.EnemyNavAI
-  aggroRange: 10
-  attackRange: 1.5
-  retargetInterval: 0.25
+  m_Script: {fileID: 11500000, guid: f3bb67b623c6aae4cb02aabfb48805d1, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Game.Gameplay.EnemyExternalForce
+  skinWidth: 0.05
+  stepClearance: 0.2

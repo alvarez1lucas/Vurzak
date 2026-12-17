@@ -5,15 +5,15 @@ using Game.Core;
 
 namespace Game.Modes
 {
-    /// Une uno o más spawners con una o más puertas.
-    /// Cuando todos los spawners de la sala quedan vacíos, abre las puertas.
+    /// Une uno o más encuentros (oleadas, nidos...) con una o más puertas.
+    /// Cuando todos los encuentros de la sala están resueltos, abre las puertas.
     public class DungeonRoom : MonoBehaviour
     {
-        [SerializeField] private EnemySpawner[] spawners;
+        [SerializeField] private RoomEncounter[] encounters;
         [SerializeField] private RoomDoor[] doors;
         [SerializeField] private Text statusText;
         [Tooltip("Las puertas arrancan abiertas. Al entrar un jugador al trigger de la sala, " +
-                 "se cierran y aparecen los enemigos. Los spawners deben tener Spawn On Start apagado.")]
+                 "se cierran y se activan los encuentros. Los EnemySpawner deben tener Spawn On Start apagado.")]
         [SerializeField] private bool lockOnEnter = false;
 
         public event Action Cleared;
@@ -22,9 +22,9 @@ namespace Game.Modes
         private bool activated;
 
         /// Configuración desde código (LevelGenerator).
-        public void Configure(EnemySpawner[] roomSpawners, RoomDoor[] roomDoors, bool lockWhenEntered)
+        public void Configure(RoomEncounter[] roomEncounters, RoomDoor[] roomDoors, bool lockWhenEntered)
         {
-            spawners = roomSpawners;
+            encounters = roomEncounters;
             doors = roomDoors;
             lockOnEnter = lockWhenEntered;
         }
@@ -38,8 +38,8 @@ namespace Game.Modes
                 else door.Close();
             }
 
-            foreach (var spawner in spawners)
-                if (spawner != null) spawner.OnAllEnemiesDefeated += CheckCleared;
+            foreach (var encounter in encounters)
+                if (encounter != null) encounter.Cleared += CheckCleared;
 
             if (statusText != null) statusText.gameObject.SetActive(false);
         }
@@ -48,11 +48,11 @@ namespace Game.Modes
         {
             if (IsCleared) return;
 
-            foreach (var spawner in spawners)
+            foreach (var encounter in encounters)
             {
-                if (spawner == null) continue;
-                if (lockOnEnter && !spawner.HasSpawned) continue; // spawner mal configurado: no traba la sala
-                if (!spawner.IsCleared) return; // falta otro spawner de la sala
+                if (encounter == null) continue; // destruido (ej. nido ya resuelto)
+                if (lockOnEnter && !encounter.HasStarted) continue; // mal configurado: no traba la sala
+                if (!encounter.IsCleared) return; // falta otro encuentro de la sala
             }
 
             IsCleared = true;
@@ -76,15 +76,15 @@ namespace Game.Modes
             if (member == null || member.Team != TeamId.Players) return;
 
             activated = true;
-            bool anySpawned = false;
-            foreach (var spawner in spawners)
+            bool anyStarted = false;
+            foreach (var encounter in encounters)
             {
-                if (spawner == null) continue;
-                spawner.SpawnWave();
-                anySpawned |= spawner.HasSpawned;
+                if (encounter == null) continue;
+                encounter.Begin();
+                anyStarted |= encounter.HasStarted;
             }
 
-            if (!anySpawned) { CheckCleared(); return; }
+            if (!anyStarted) { CheckCleared(); return; }
 
             foreach (var door in doors)
                 if (door != null) door.Close();

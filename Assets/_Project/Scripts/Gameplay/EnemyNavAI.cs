@@ -89,5 +89,14 @@ namespace Game.Gameplay
         public bool IsAwake { get; private set; } = true;
 
         public void WakeUp() => IsAwake = true;
+
+        /// Amplía el rango de detección (ej. enemigos de una sala que se trabó: tienen que ir por el jugador
+        /// aunque aparezcan lejos). Nunca lo achica.
+        public void Alert(float range)
+        {
+            aggroRange = Mathf.Max(aggroRange, range);
+            IsAwake = true;
+            nextRetarget = 0f; // busca objetivo ya
+        }
     }
 }
