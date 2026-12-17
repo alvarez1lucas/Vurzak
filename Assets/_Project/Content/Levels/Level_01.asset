@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 66edb13b3df25d647a375f2cc4dab8d9, type: 3}
+  m_Name: Level_01
+  m_EditorClassIdentifier: Assembly-CSharp::Game.Modes.LevelDefinition
+  displayName: Nivel 1
+  seed: 1001
+  theme: {fileID: 11400000, guid: 05d3516f490b4fe489e2a079edda9790, type: 2}
+  roomCount: 8
+  gridSize: {x: 4, y: 3}
+  cellSize: 34
+  roomSizeRange: {x: 16, y: 24}
+  loopChance: 0.15
+  edgeInset: 1
+  corridorWidth: 4
+  corridorRockSpacing: 1.6
+  doorHeight: 3
+  enemyPrefab: {fileID: 7700427364393950508, guid: 66e23ce198e9c97489c50da3b221f04d, type: 3}
+  difficulty: {fileID: 11400000, guid: ff82d4cbae47ba240a7645a9bd6d1a72, type: 2}
+  spawnPointsPerRoom: {x: 3, y: 5}

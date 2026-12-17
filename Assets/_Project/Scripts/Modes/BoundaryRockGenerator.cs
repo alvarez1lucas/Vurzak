@@ -1,5 +1,5 @@
-using System.Collections.Generic;
 using UnityEngine;
+using Game.Core;
 
 namespace Game.Modes
 {
@@ -28,6 +28,8 @@ namespace Game.Modes
 
         private const string ContainerName = "BoundaryRocks_Generated";
 
+        private SeededRandom rng;
+
         /// Configuración desde código (LevelGenerator). Los demás valores quedan como en el Inspector.
         public void Configure(Renderer ground, GameObject[] rocks, Transform[] exits, float exitGapWidth)
         {
@@ -38,8 +40,12 @@ namespace Game.Modes
         }
 
         [ContextMenu("Generate Boundary Rocks")]
-        public void Generate()
+        public void Generate() => Generate(new SeededRandom(SeededRandom.NewSeed()));
+
+        /// Con el azar del nivel (LevelGenerator): mismo nivel, mismas rocas.
+        public void Generate(SeededRandom random)
         {
+            rng = random;
             if (groundRenderer == null || rockPrefabs == null || rockPrefabs.Length == 0)
             {
                 Debug.LogWarning("BoundaryRockGenerator: falta el Ground o los prefabs de roca.", this);
@@ -62,9 +68,6 @@ namespace Game.Modes
             PlaceAlongEdge(container, new Vector3(minX, groundY, maxZ), new Vector3(maxX, groundY, maxZ));
             PlaceAlongEdge(container, new Vector3(minX, groundY, minZ), new Vector3(minX, groundY, maxZ));
             PlaceAlongEdge(container, new Vector3(maxX, groundY, minZ), new Vector3(maxX, groundY, maxZ));
-
-            Debug.Log($"[BoundaryRockGenerator] Rocas generadas bajo '{container.name}' " +
-                      $"({(exitMarkers?.Length ?? 0)} salidas respetadas).");
         }
 
         private void PlaceAlongEdge(Transform container, Vector3 from, Vector3 to)
@@ -78,18 +81,18 @@ namespace Game.Modes
                 Vector3 pos = Vector3.Lerp(from, to, t);
 
                 if (IsInsideAnyExit(pos)) continue;       // hueco garantizado para la puerta
-                if (Random.value < gapChance) continue;    // hueco aleatorio opcional
+                if (rng.Value < gapChance) continue;    // hueco aleatorio opcional
 
-                pos += new Vector3(Random.Range(-jitter, jitter), 0f, Random.Range(-jitter, jitter));
+                pos += new Vector3(rng.Range(-jitter, jitter), 0f, rng.Range(-jitter, jitter));
 
-                var prefab = rockPrefabs[Random.Range(0, rockPrefabs.Length)];
+                var prefab = rng.Pick(rockPrefabs);
                 var rock = GeneratorUtils.InstantiatePrefab(prefab, container);
                 rock.transform.position = pos;
                 rock.transform.rotation = randomizeYRotation
-                    ? Quaternion.Euler(0f, Random.Range(0f, 360f), 0f)
+                    ? Quaternion.Euler(0f, rng.Range(0f, 360f), 0f)
                     : Quaternion.identity;
 
-                float scale = Random.Range(scaleRange.x, scaleRange.y);
+                float scale = rng.Range(scaleRange.x, scaleRange.y);
                 rock.transform.localScale = prefab.transform.localScale * scale;
             }
         }

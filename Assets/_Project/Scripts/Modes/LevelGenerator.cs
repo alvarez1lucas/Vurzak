@@ -1,51 +1,27 @@
 using System.Collections.Generic;
 using Unity.AI.Navigation;
 using UnityEngine;
+using Game.Core;
 using Game.Gameplay;
 
 namespace Game.Modes
 {
-    /// Arma un nivel completo: salas en una grilla unidas por pasillos rectos.
+    /// Arma un nivel completo a partir de un LevelDefinition: salas en una grilla unidas por pasillos rectos.
     /// Reutiliza los demás generadores: BoundaryRockGenerator (paredes con huecos para las puertas),
     /// SplinePathGenerator (pasillos), Scatter/ObstaclePatternGenerator (decoración),
     /// EnemySpawner + DungeonRoom + RoomDoor (la sala se cierra al entrar y se abre al limpiarla).
-    /// Uso: clic derecho en el componente > "Generate Level". No rotar ni escalar este objeto.
+    ///
+    /// Todo el azar sale de un SeededRandom: misma definición + misma semilla = mismo mapa exacto.
+    /// En juego lo usa GameBootstrap; en el editor: clic derecho en el componente > "Generate Level".
+    /// No rotar ni escalar este objeto.
     [RequireComponent(typeof(NavMeshSurface))]
     public class LevelGenerator : MonoBehaviour
     {
-        [Header("Distribución")]
-        [SerializeField] private int roomCount = 8;
-        [SerializeField] private Vector2Int gridSize = new Vector2Int(4, 3);
-        [Tooltip("Distancia entre centros de salas vecinas. Debe superar el tamaño máximo de sala + 4.")]
-        [SerializeField] private float cellSize = 34f;
-        [SerializeField] private Vector2 roomSizeRange = new Vector2(16f, 24f);
-        [Tooltip("Probabilidad de unir dos salas vecinas que el árbol no unió (genera caminos alternativos).")]
-        [Range(0f, 1f)] [SerializeField] private float loopChance = 0.15f;
-        [Tooltip("0 = aleatorio cada vez. Copiá 'Last Seed' acá para repetir un nivel que te gustó.")]
-        [SerializeField] private int seed = 0;
+        [SerializeField] private LevelDefinition definition;
+        [Tooltip("Distinto de 0 reemplaza la semilla de la definición (para probar variantes).")]
+        [SerializeField] private int seedOverride = 0;
+        [Tooltip("Semilla del último mapa generado. Copiala a la definición para fijar un mapa que te gustó.")]
         [SerializeField] private int lastSeed;
-
-        [Header("Salas")]
-        [SerializeField] private Material floorMaterial;
-        [SerializeField] private GameObject[] wallRockPrefabs;
-        [Tooltip("Rocas, columnas, ruinas para el interior. Si está vacío usa las rocas de pared.")]
-        [SerializeField] private GameObject[] decorPrefabs;
-        [SerializeField] private float edgeInset = 1f;
-
-        [Header("Pasillos")]
-        [SerializeField] private float corridorWidth = 4f;
-        [Tooltip("Opcional (ej. PathSegment). Si está vacío se usa un cubo con el material del piso.")]
-        [SerializeField] private GameObject corridorFloorPrefab;
-        [SerializeField] private float corridorRockSpacing = 1.6f;
-
-        [Header("Puertas")]
-        [SerializeField] private Material doorMaterial;
-        [SerializeField] private float doorHeight = 3f;
-
-        [Header("Enemigos")]
-        [SerializeField] private GameObject enemyPrefab;
-        [SerializeField] private DifficultyConfig difficulty;
-        [SerializeField] private Vector2Int spawnPointsPerRoom = new Vector2Int(3, 5);
 
         [Header("Jugador (opcional)")]
         [Tooltip("Si se asigna, se mueve al centro de la sala inicial.")]
@@ -58,6 +34,15 @@ namespace Game.Modes
 
         private static readonly Vector2Int[] Directions =
             { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
+
+        // Estado de la generación en curso.
+        private LevelDefinition def;
+        private LevelTheme theme;
+        private SeededRandom rng;
+
+        /// Punto de aparición del jugador en el último nivel generado.
+        public Transform PlayerSpawn => transform.Find(ContainerName + "/" + PlayerSpawnName);
+        public int LastSeed => lastSeed;
 
         private class Room
         {
@@ -77,27 +62,37 @@ namespace Game.Modes
             if (surface.navMeshData == null && transform.Find(ContainerName) != null)
                 surface.BuildNavMesh();
 
-            var spawn = transform.Find(ContainerName + "/" + PlayerSpawnName);
+            var spawn = PlayerSpawn;
             if (spawn != null) AssignRespawnPoint(spawn);
         }
 
         [ContextMenu("Generate Level")]
         public void Generate()
         {
-            if (wallRockPrefabs == null || wallRockPrefabs.Length == 0)
+            if (definition == null)
             {
-                Debug.LogWarning("LevelGenerator: falta asignar al menos un prefab de roca para las paredes.", this);
+                Debug.LogWarning("LevelGenerator: falta asignar un LevelDefinition.", this);
                 return;
             }
-            if (cellSize < roomSizeRange.y + 4f)
+            int seed = seedOverride != 0 ? seedOverride : definition.seed;
+            Generate(definition, seed);
+        }
+
+        /// Genera el nivel. seed 0 = semilla aleatoria. Devuelve false si la definición es inválida.
+        public bool Generate(LevelDefinition levelDefinition, int seed)
+        {
+            string problem = levelDefinition != null ? levelDefinition.Validate() : "falta el LevelDefinition.";
+            if (problem != null)
             {
-                Debug.LogWarning($"LevelGenerator: cellSize ({cellSize}) debe ser al menos el tamaño máximo de sala + 4 " +
-                                 $"({roomSizeRange.y + 4f}) para que entren los pasillos.", this);
-                return;
+                Debug.LogWarning($"LevelGenerator: {problem}", this);
+                return false;
             }
 
-            lastSeed = seed != 0 ? seed : Random.Range(1, int.MaxValue);
-            Random.InitState(lastSeed);
+            definition = levelDefinition;
+            def = levelDefinition;
+            theme = levelDefinition.theme;
+            lastSeed = seed != 0 ? seed : SeededRandom.NewSeed();
+            rng = new SeededRandom(lastSeed);
 
             Clear();
             var container = new GameObject(ContainerName).transform;
@@ -122,28 +117,29 @@ namespace Game.Modes
             ConfigureNavMesh();
             GeneratorUtils.MarkSceneDirty(gameObject);
 
-            Debug.Log($"[LevelGenerator] {rooms.Count} salas, {links.Count} pasillos (seed {lastSeed}). " +
-                      "Sala final: " + rooms[finalIndex].Root.name, this);
+            Debug.Log($"[LevelGenerator] '{def.displayName}': {rooms.Count} salas, {links.Count} pasillos " +
+                      $"(seed {lastSeed}). Sala final: {rooms[finalIndex].Root.name}", this);
+            return true;
         }
 
         // ---------- Distribución ----------
 
         private List<Room> PlaceRooms(out List<Vector2Int> links)
         {
-            int target = Mathf.Clamp(roomCount, 1, gridSize.x * gridSize.y);
+            int target = Mathf.Clamp(def.roomCount, 1, def.gridSize.x * def.gridSize.y);
             var rooms = new List<Room>();
             var byCell = new Dictionary<Vector2Int, int>();
             links = new List<Vector2Int>();
 
-            var startCell = new Vector2Int(Random.Range(0, gridSize.x), Random.Range(0, gridSize.y));
+            var startCell = new Vector2Int(rng.Range(0, def.gridSize.x), rng.Range(0, def.gridSize.y));
             AddRoom(rooms, byCell, startCell);
 
             // Crecimiento aleatorio: cada sala nueva sale de una ya existente, así todo queda conectado.
             int attempts = 0;
             while (rooms.Count < target && attempts++ < 2000)
             {
-                var from = rooms[Random.Range(0, rooms.Count)].Cell;
-                var cell = from + Directions[Random.Range(0, Directions.Length)];
+                var from = rooms[rng.Range(0, rooms.Count)].Cell;
+                var cell = from + rng.Pick(Directions);
                 if (!InsideGrid(cell) || byCell.ContainsKey(cell)) continue;
 
                 AddRoom(rooms, byCell, cell);
@@ -159,7 +155,7 @@ namespace Game.Modes
                 {
                     if (!byCell.TryGetValue(room.Cell + dir, out int other)) continue;
                     var pair = new Vector2Int(byCell[room.Cell], other);
-                    if (linked.Contains(pair) || Random.value >= loopChance) continue;
+                    if (linked.Contains(pair) || rng.Value >= def.loopChance) continue;
                     links.Add(pair);
                     linked.Add(pair); linked.Add(new Vector2Int(pair.y, pair.x));
                 }
@@ -169,19 +165,19 @@ namespace Game.Modes
 
         private void AddRoom(List<Room> rooms, Dictionary<Vector2Int, int> byCell, Vector2Int cell)
         {
-            float width = Mathf.Round(Random.Range(roomSizeRange.x, roomSizeRange.y));
-            float depth = Mathf.Round(Random.Range(roomSizeRange.x, roomSizeRange.y));
+            float width = Mathf.Round(rng.Range(def.roomSizeRange.x, def.roomSizeRange.y));
+            float depth = Mathf.Round(rng.Range(def.roomSizeRange.x, def.roomSizeRange.y));
             byCell[cell] = rooms.Count;
             rooms.Add(new Room
             {
                 Cell = cell,
-                Center = transform.position + new Vector3(cell.x * cellSize, 0f, cell.y * cellSize),
+                Center = transform.position + new Vector3(cell.x * def.cellSize, 0f, cell.y * def.cellSize),
                 HalfX = width * 0.5f,
                 HalfZ = depth * 0.5f,
             });
         }
 
-        private bool InsideGrid(Vector2Int c) => c.x >= 0 && c.y >= 0 && c.x < gridSize.x && c.y < gridSize.y;
+        private bool InsideGrid(Vector2Int c) => c.x >= 0 && c.y >= 0 && c.x < def.gridSize.x && c.y < def.gridSize.y;
 
         /// La sala final es la más lejana (en pasillos) de la inicial.
         private static int FindFarthestRoom(int count, List<Vector2Int> links)
@@ -218,23 +214,23 @@ namespace Game.Modes
 
             var floor = CreateBlock("Floor", room.Root, room.Center + Vector3.down * (FloorThickness * 0.5f),
                                     Quaternion.identity, new Vector3(room.HalfX * 2f, FloorThickness, room.HalfZ * 2f),
-                                    floorMaterial);
+                                    theme.floorMaterial);
             SetGroundLayer(floor);
         }
 
         private void FinishRoom(Room room, bool isStart, bool isFinal)
         {
-            float exitWidth = corridorWidth + 2f;
+            float exitWidth = def.corridorWidth + 2f;
 
             var walls = room.Root.gameObject.AddComponent<BoundaryRockGenerator>();
-            walls.Configure(room.Root.Find("Floor").GetComponent<Renderer>(), wallRockPrefabs,
+            walls.Configure(room.Root.Find("Floor").GetComponent<Renderer>(), theme.wallRockPrefabs,
                             room.Exits.ToArray(), exitWidth);
-            walls.Generate();
+            walls.Generate(rng);
 
             var spawnPoints = isStart ? new List<Transform>() : CreateSpawnPoints(room, isFinal);
             Decorate(room, spawnPoints, isStart);
 
-            if (isStart || enemyPrefab == null) return; // la sala inicial no tiene enemigos ni puertas que se traben
+            if (isStart || def.enemyPrefab == null) return; // la sala inicial no tiene enemigos ni puertas que se traben
 
             var spawnerGO = new GameObject("Spawner");
             spawnerGO.transform.SetParent(room.Root, false);
@@ -247,7 +243,7 @@ namespace Game.Modes
             var trigger = logic.AddComponent<BoxCollider>();
             trigger.isTrigger = true;
             // Más chico que la sala: el jugador tiene que estar bien adentro antes de que se cierren las puertas.
-            float margin = edgeInset + 2.5f;
+            float margin = def.edgeInset + 2.5f;
             trigger.size = new Vector3(room.HalfX * 2f - margin * 2f, 4f, room.HalfZ * 2f - margin * 2f);
             trigger.center = Vector3.up * 2f;
             IgnoreInNavMesh(logic);
@@ -259,7 +255,7 @@ namespace Game.Modes
         private EnemySpawner AddSpawner(GameObject host, List<Transform> points)
         {
             var spawner = host.AddComponent<EnemySpawner>();
-            spawner.Configure(enemyPrefab, points.ToArray(), difficulty, spawnAtStart: false);
+            spawner.Configure(def.enemyPrefab, points.ToArray(), def.difficulty, spawnAtStart: false);
             return spawner;
         }
 
@@ -268,14 +264,14 @@ namespace Game.Modes
             var parent = new GameObject("SpawnPoints").transform;
             parent.SetParent(room.Root, false);
 
-            int count = Random.Range(spawnPointsPerRoom.x, spawnPointsPerRoom.y + 1) + (isFinal ? 2 : 0);
-            float hx = room.HalfX - edgeInset - 2f;
-            float hz = room.HalfZ - edgeInset - 2f;
+            int count = rng.Range(def.spawnPointsPerRoom.x, def.spawnPointsPerRoom.y + 1) + (isFinal ? 2 : 0);
+            float hx = room.HalfX - def.edgeInset - 2f;
+            float hz = room.HalfZ - def.edgeInset - 2f;
             var points = new List<Transform>();
 
             for (int attempt = 0; points.Count < count && attempt < count * 30; attempt++)
             {
-                var pos = room.Center + new Vector3(Random.Range(-hx, hx), 0f, Random.Range(-hz, hz));
+                var pos = room.Center + new Vector3(rng.Range(-hx, hx), 0f, rng.Range(-hz, hz));
                 if (IsNear(pos, room.Exits, 5f) || IsNear(pos, points, 2.5f)) continue;
                 if (FlatDistance(pos, room.Center) < CenterClearRadius(room)) continue; // el centro es para la decoración
 
@@ -289,7 +285,7 @@ namespace Game.Modes
 
         private void Decorate(Room room, List<Transform> keepClear, bool isStart)
         {
-            var prefabs = decorPrefabs != null && decorPrefabs.Length > 0 ? decorPrefabs : wallRockPrefabs;
+            var prefabs = theme.DecorOrWalls;
             var clear = new List<Transform>(room.Exits);
             clear.AddRange(keepClear);
 
@@ -297,27 +293,27 @@ namespace Game.Modes
             decor.transform.SetParent(room.Root, false);
             decor.transform.position = room.Center;
 
-            float innerX = (room.HalfX - edgeInset - 2f) * 2f;
-            float innerZ = (room.HalfZ - edgeInset - 2f) * 2f;
+            float innerX = (room.HalfX - def.edgeInset - 2f) * 2f;
+            float innerZ = (room.HalfZ - def.edgeInset - 2f) * 2f;
             float minHalf = Mathf.Min(innerX, innerZ) * 0.5f;
 
             // Sala inicial y ~mitad de las demás: escombros dispersos. El resto: una forma en el centro.
-            if (isStart || Random.value < 0.5f)
+            if (isStart || rng.Value < 0.5f)
             {
                 if (isStart) clear.Add(room.Root); // el centro (spawn del jugador) libre
                 var scatter = decor.AddComponent<ScatterPatternGenerator>();
                 int count = Mathf.Clamp(Mathf.RoundToInt(innerX * innerZ / (isStart ? 90f : 45f)), 2, 10);
                 scatter.Configure(prefabs, new Vector2(innerX, innerZ), count, 4f, clear.ToArray(), 3.5f);
-                scatter.Generate();
+                scatter.Generate(rng);
             }
             else
             {
                 var shapes = new[] { ShapePattern.Ring, ShapePattern.Circle, ShapePattern.Cross, ShapePattern.Arc };
-                var shape = shapes[Random.Range(0, shapes.Length)];
+                var shape = rng.Pick(shapes);
                 var pattern = decor.AddComponent<ObstaclePatternGenerator>();
                 pattern.Configure(prefabs, shape, shape == ShapePattern.Ring ? 14 : 8,
                                   minHalf * CenterShapeScale, entrances: 4, entranceWidth: 45f);
-                pattern.Generate();
+                pattern.Generate(rng);
             }
         }
 
@@ -333,14 +329,15 @@ namespace Game.Modes
             Vector3 doorA = a.Center + dir * halfA;
             Vector3 doorB = b.Center - dir * halfB;
 
-            AddExit(a, a.Center + dir * (halfA - edgeInset), dir);
-            AddExit(b, b.Center - dir * (halfB - edgeInset), -dir);
+            AddExit(a, a.Center + dir * (halfA - def.edgeInset), dir);
+            AddExit(b, b.Center - dir * (halfB - def.edgeInset), -dir);
 
             var corridor = new GameObject($"Corridor_{a.Root.name}_{b.Root.name}").transform;
             corridor.SetParent(parent, false);
 
             // El piso del pasillo queda 1 cm debajo del de las salas para que no parpadee donde se pisan.
-            float prefabHeight = corridorFloorPrefab != null ? corridorFloorPrefab.transform.localScale.y : FloorThickness;
+            var floorPrefab = theme.corridorFloorPrefab;
+            float prefabHeight = floorPrefab != null ? floorPrefab.transform.localScale.y : FloorThickness;
             Vector3 sink = Vector3.down * (prefabHeight * 0.5f + 0.01f);
 
             var wpA = new GameObject("WP_A").transform;
@@ -351,14 +348,14 @@ namespace Game.Modes
             wpB.position = doorB + sink;
 
             var path = corridor.gameObject.AddComponent<SplinePathGenerator>();
-            path.Configure(new[] { wpA, wpB }, corridorWidth, corridorFloorPrefab, wallRockPrefabs, corridorRockSpacing);
-            path.Generate();
+            path.Configure(new[] { wpA, wpB }, def.corridorWidth, floorPrefab, theme.wallRockPrefabs, def.corridorRockSpacing);
+            path.Generate(rng);
 
-            if (corridorFloorPrefab == null)
+            if (floorPrefab == null)
             {
                 float length = Vector3.Distance(doorA, doorB);
                 CreateBlock("Floor", corridor, (doorA + doorB) * 0.5f + sink, Quaternion.LookRotation(dir),
-                            new Vector3(corridorWidth, FloorThickness, length), floorMaterial);
+                            new Vector3(def.corridorWidth, FloorThickness, length), theme.floorMaterial);
             }
             SetGroundLayer(corridor.gameObject, includeChildren: true, skipName: "Edges");
         }
@@ -372,9 +369,9 @@ namespace Game.Modes
             room.Exits.Add(marker);
 
             var doors = GetOrCreateChild(room.Root, "Doors");
-            var door = CreateBlock($"Door_{room.Doors.Count}", doors, position + Vector3.up * (doorHeight * 0.5f),
+            var door = CreateBlock($"Door_{room.Doors.Count}", doors, position + Vector3.up * (def.doorHeight * 0.5f),
                                    Quaternion.LookRotation(outward),
-                                   new Vector3(corridorWidth + 2f, doorHeight, 0.6f), doorMaterial);
+                                   new Vector3(def.corridorWidth + 2f, def.doorHeight, 0.6f), theme.doorMaterial);
             IgnoreInNavMesh(door); // horneado con la puerta "abierta"; abierta o cerrada la bloquea su collider
             room.Doors.Add(door.AddComponent<RoomDoor>());
         }
@@ -449,7 +446,7 @@ namespace Game.Modes
 
         private float CenterClearRadius(Room room)
         {
-            float minHalf = Mathf.Min(room.HalfX, room.HalfZ) - edgeInset - 2f;
+            float minHalf = Mathf.Min(room.HalfX, room.HalfZ) - def.edgeInset - 2f;
             return minHalf * CenterShapeScale + 2f;
         }
 
@@ -472,12 +469,13 @@ namespace Game.Modes
 
         private void OnDrawGizmosSelected()
         {
+            if (definition == null) return;
             Gizmos.color = new Color(1f, 0.6f, 0f, 0.5f);
-            for (int x = 0; x < gridSize.x; x++)
-                for (int y = 0; y < gridSize.y; y++)
+            for (int x = 0; x < definition.gridSize.x; x++)
+                for (int y = 0; y < definition.gridSize.y; y++)
                 {
-                    Vector3 c = transform.position + new Vector3(x * cellSize, 0f, y * cellSize);
-                    Gizmos.DrawWireCube(c, new Vector3(roomSizeRange.y, 0.1f, roomSizeRange.y));
+                    Vector3 c = transform.position + new Vector3(x * definition.cellSize, 0f, y * definition.cellSize);
+                    Gizmos.DrawWireCube(c, new Vector3(definition.roomSizeRange.y, 0.1f, definition.roomSizeRange.y));
                 }
         }
     }

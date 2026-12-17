@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Game.Core;
 
 namespace Game.Modes
 {
@@ -34,6 +35,8 @@ namespace Game.Modes
 
         private const string ContainerName = "Scatter_Generated";
 
+        private SeededRandom rng;
+
         /// Configuración desde código (LevelGenerator): área rectangular centrada en este objeto.
         public void Configure(GameObject[] items, Vector2 size, int count, float minDistance,
                               Transform[] keepClear, float clearRadius)
@@ -48,8 +51,12 @@ namespace Game.Modes
         }
 
         [ContextMenu("Generate Scatter")]
-        public void Generate()
+        public void Generate() => Generate(new SeededRandom(SeededRandom.NewSeed()));
+
+        /// Con el azar del nivel (LevelGenerator): mismo nivel, misma distribución.
+        public void Generate(SeededRandom random)
         {
+            rng = random;
             if (prefabs == null || prefabs.Length == 0)
             {
                 Debug.LogWarning("ScatterPatternGenerator: falta asignar al menos un prefab.", this);
@@ -83,21 +90,17 @@ namespace Game.Modes
                 Debug.LogWarning($"[ScatterPatternGenerator] Solo se pudieron colocar {placed}/{targetCount}. " +
                                   "El área es chica para esa densidad, o minDistanceBetweenItems es muy grande.", this);
             }
-            else
-            {
-                Debug.Log($"[ScatterPatternGenerator] {placed} objetos colocados.");
-            }
         }
 
         private Vector3 GetRandomPointInArea()
         {
             if (areaShape == ScatterArea.Circle)
             {
-                Vector2 point = Random.insideUnitCircle * circleRadius;
+                Vector2 point = rng.InsideUnitCircle() * circleRadius;
                 return new Vector3(point.x, 0f, point.y);
             }
-            float x = Random.Range(-rectangleSize.x * 0.5f, rectangleSize.x * 0.5f);
-            float z = Random.Range(-rectangleSize.y * 0.5f, rectangleSize.y * 0.5f);
+            float x = rng.Range(-rectangleSize.x * 0.5f, rectangleSize.x * 0.5f);
+            float z = rng.Range(-rectangleSize.y * 0.5f, rectangleSize.y * 0.5f);
             return new Vector3(x, 0f, z);
         }
 
@@ -122,17 +125,17 @@ namespace Game.Modes
 
         private void PlaceInstance(Transform container, Vector3 localPos)
         {
-            var prefab = prefabs[Random.Range(0, prefabs.Length)];
+            var prefab = rng.Pick(prefabs);
             var instance = GeneratorUtils.InstantiatePrefab(prefab, container);
 
-            float scale = Random.Range(scaleRange.x, scaleRange.y);
+            float scale = rng.Range(scaleRange.x, scaleRange.y);
             instance.transform.localScale = prefab.transform.localScale * scale;
 
             float heightOffset = GetHalfHeight(instance);
             instance.transform.localPosition = localPos + Vector3.up * heightOffset;
 
             instance.transform.localRotation = randomizeYRotation
-                ? Quaternion.Euler(0f, Random.Range(0f, 360f), 0f)
+                ? Quaternion.Euler(0f, rng.Range(0f, 360f), 0f)
                 : Quaternion.identity;
         }
 

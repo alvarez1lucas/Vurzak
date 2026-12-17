@@ -1,4 +1,5 @@
 using UnityEngine;
+using Game.Core;
 
 namespace Game.Modes
 {
@@ -36,6 +37,8 @@ namespace Game.Modes
 
         private const string ContainerName = "Obstacles_Generated";
 
+        private SeededRandom rng;
+
         /// Configuración desde código (LevelGenerator).
         public void Configure(GameObject[] items, ShapePattern shape, int amount, float shapeRadius,
                               int entrances, float entranceWidth)
@@ -50,8 +53,12 @@ namespace Game.Modes
         }
 
         [ContextMenu("Generate")]
-        public void Generate()
+        public void Generate() => Generate(new SeededRandom(SeededRandom.NewSeed()));
+
+        /// Con el azar del nivel (LevelGenerator): mismo nivel, misma figura.
+        public void Generate(SeededRandom random)
         {
+            rng = random;
             if (prefabs == null || prefabs.Length == 0)
             {
                 Debug.LogWarning("ObstaclePatternGenerator: falta asignar al menos un prefab.", this);
@@ -160,10 +167,10 @@ namespace Game.Modes
 
         private void PlaceInstance(Transform container, Vector3 localPos)
         {
-            var prefab = prefabs[Random.Range(0, prefabs.Length)];
+            var prefab = rng.Pick(prefabs);
             var instance = GeneratorUtils.InstantiatePrefab(prefab, container);
 
-            float scale = Random.Range(scaleRange.x, scaleRange.y);
+            float scale = rng.Range(scaleRange.x, scaleRange.y);
             instance.transform.localScale = prefab.transform.localScale * scale;
 
             float heightOffset = GetHalfHeight(instance);
@@ -177,7 +184,7 @@ namespace Game.Modes
             }
             else if (randomizeYRotation)
             {
-                instance.transform.localRotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+                instance.transform.localRotation = Quaternion.Euler(0f, rng.Range(0f, 360f), 0f);
             }
         }
 

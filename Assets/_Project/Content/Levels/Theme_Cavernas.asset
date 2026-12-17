@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f11926b28af17494488996007c7e2d59, type: 3}
+  m_Name: Theme_Cavernas
+  m_EditorClassIdentifier: Assembly-CSharp::Game.Modes.LevelTheme
+  displayName: Cavernas
+  floorMaterial: {fileID: 2100000, guid: 614b2729133bd3045985d4b9d57ad48a, type: 2}
+  wallRockPrefabs:
+  - {fileID: 482087673429960965, guid: 3dab47dfaed06054f916b4b21ddd54b3, type: 3}
+  decorPrefabs: []
+  corridorFloorPrefab: {fileID: 5905044033181691, guid: 3afb412ce9bdf3c49b76ea1ebbf563b0, type: 3}
+  doorMaterial: {fileID: 0}

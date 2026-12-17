@@ -1,4 +1,5 @@
 using UnityEngine;
+using Game.Core;
 
 namespace Game.Modes
 {
@@ -19,6 +20,8 @@ namespace Game.Modes
 
         private const string ContainerName = "Path_Generated";
 
+        private SeededRandom rng;
+
         /// Configuración desde código (LevelGenerator). groundPrefab puede ser null (solo bordes).
         public void Configure(Transform[] points, float width, GameObject groundPrefab, GameObject[] edgeProps, float propSpacing)
         {
@@ -30,8 +33,12 @@ namespace Game.Modes
         }
 
         [ContextMenu("Generate Path")]
-        public void Generate()
+        public void Generate() => Generate(new SeededRandom(SeededRandom.NewSeed()));
+
+        /// Con el azar del nivel (LevelGenerator): mismo nivel, mismos bordes.
+        public void Generate(SeededRandom random)
         {
+            rng = random;
             if (waypoints == null || waypoints.Length < 2)
             {
                 Debug.LogWarning("SplinePathGenerator: necesita al menos 2 waypoints.", this);
@@ -79,18 +86,18 @@ namespace Game.Modes
                 {
                     float t = edgeCount == 0 ? 0f : (float)i / edgeCount;
                     Vector3 pos = Vector3.Lerp(from, to, t) + perpendicular * side * (pathWidth * 0.5f + 1f);
-                    pos += new Vector3(Random.Range(-edgeJitter, edgeJitter), 0f, Random.Range(-edgeJitter, edgeJitter));
+                    pos += new Vector3(rng.Range(-edgeJitter, edgeJitter), 0f, rng.Range(-edgeJitter, edgeJitter));
 
-                    var prefab = edgePropPrefabs[Random.Range(0, edgePropPrefabs.Length)];
+                    var prefab = rng.Pick(edgePropPrefabs);
                     var instance = GeneratorUtils.InstantiatePrefab(prefab, edgeContainer);
 
-                    float scale = Random.Range(edgeScaleRange.x, edgeScaleRange.y);
+                    float scale = rng.Range(edgeScaleRange.x, edgeScaleRange.y);
                     instance.transform.localScale = prefab.transform.localScale * scale;
 
                     var renderer = instance.GetComponentInChildren<Renderer>();
                     float heightOffset = renderer != null ? renderer.bounds.extents.y : 0f;
                     instance.transform.position = pos + Vector3.up * heightOffset;
-                    instance.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+                    instance.transform.rotation = Quaternion.Euler(0f, rng.Range(0f, 360f), 0f);
                 }
             }
         }
