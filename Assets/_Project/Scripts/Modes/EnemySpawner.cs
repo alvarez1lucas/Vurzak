@@ -101,6 +101,11 @@ namespace Game.Modes
             ApplyScaling(enemy, healthMult, damageMult, source);
 
             if (alertRange > 0f && enemy.TryGetComponent(out EnemyNavAI ai)) ai.Alert(alertRange);
+
+            // En red: el servidor lo publica y aparece en todos los clientes (ya escalado).
+            var net = Unity.Netcode.NetworkManager.Singleton;
+            if (net != null && net.IsListening && net.IsServer && enemy.TryGetComponent(out Unity.Netcode.NetworkObject netObject))
+                netObject.Spawn(destroyWithScene: true);
             return enemy;
         }
 

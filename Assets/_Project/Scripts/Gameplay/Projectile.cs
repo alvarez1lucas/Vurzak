@@ -11,6 +11,7 @@ namespace Game.Gameplay
         private Rigidbody body;
         private Vector3 velocity;
         private bool hasHit;
+        private bool cosmetic; // en red: copia visual, el daño lo hace el proyectil del servidor
 
         private void Awake()
         {
@@ -23,10 +24,11 @@ namespace Game.Gameplay
             col.isTrigger = true;
         }
 
-        public void Init(AbilityDefinition def, AbilityContext ctx)
+        public void Init(AbilityDefinition def, AbilityContext ctx, bool visualOnly = false)
         {
             definition = def;
             context = ctx;
+            cosmetic = visualOnly;
 
             Vector3 dir = ctx.Direction;
             dir.y = 0f;
@@ -53,13 +55,13 @@ namespace Game.Gameplay
                     !TeamMember.AreHostile(context.Team, target)) return;
 
                 hasHit = true;
-                definition.ApplyHitEffects(context, target.gameObject);
+                if (!cosmetic) definition.ApplyHitEffects(context, target.gameObject);
             }
             else
             {
                 hasHit = true; // chocó con una pared, obstáculo u objeto rompible (sin equipo)
                 var destructible = other.GetComponentInParent<Health>();
-                if (destructible != null) definition.ApplyHitEffects(context, destructible.gameObject);
+                if (destructible != null && !cosmetic) definition.ApplyHitEffects(context, destructible.gameObject);
             }
             Destroy(gameObject);
         }

@@ -1,12 +1,19 @@
+using System;
 using Unity.AI.Navigation;
 using UnityEngine;
 using Game.Gameplay;
+using Game.Net;
 
 namespace Game.Modes
 {
     /// Punto de entrada de la escena de juego: al dar Play arma todo por código
-    /// (luz, nivel, NavMesh, jugador y cámara). La escena solo contiene este objeto;
+    /// (luz, cámara, red, nivel y NavMesh). La escena solo contiene este objeto;
     /// la crea el menú "Vurzak > Crear escena de juego".
+    ///
+    /// Siempre corre en red, también jugando solo (host sin clientes): un único camino de código.
+    /// - Host: genera el nivel con autoridad (enemigos, nidos, salas) y publica la semilla.
+    /// - Cliente: espera la semilla y genera la misma geometría; lo dinámico llega por red.
+    /// Los jugadores los crea Netcode (uno por conexión) y cada uno se ubica al estar listo el nivel.
     public class GameBootstrap : MonoBehaviour
     {
         [SerializeField] private LevelDefinition level;
@@ -19,8 +26,32 @@ namespace Game.Modes
         [SerializeField] private float cameraPitch = 45f;
         [SerializeField] private float cameraSmoothTime = 0.15f;
 
-        public GameObject Player { get; private set; }
+        [Header("Red")]
+        [Tooltip("A dónde se conecta un cliente si no se indica otra cosa (\"-client <ip>\").")]
+        [SerializeField] private string joinAddress = "127.0.0.1";
+        [SerializeField] private ushort port = 7777;
+
+        private NetSession session;
+
         public LevelGenerator Level { get; private set; }
+
+        /// Nivel ya generado en esta máquina (null mientras tanto).
+        public static LevelGenerator CurrentLevel { get; private set; }
+        public static event Action<LevelGenerator> LevelReady;
+
+        /// Ejecuta la acción cuando el nivel esté listo (ya mismo si ya lo está).
+        public static void WhenLevelReady(Action<LevelGenerator> action)
+        {
+            if (CurrentLevel != null) action(CurrentLevel);
+            else LevelReady += action;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() // "Reload Domain" está apagado: los estáticos sobreviven entre Plays
+        {
+            CurrentLevel = null;
+            LevelReady = null;
+        }
 
         private void Awake()
         {
@@ -32,11 +63,67 @@ namespace Game.Modes
             }
 
             CreateLight();
-            Level = CreateLevel();
-            if (Level == null) return;
+            CreateCamera();
 
-            Player = SpawnPlayer(Level.PlayerSpawn);
-            CreateCamera(Player.transform);
+            session = gameObject.AddComponent<NetSession>();
+            session.Create(playerPrefab, new[]
+            {
+                level.enemyPrefab,
+                Resources.Load<GameObject>(NetSession.LevelStateResource),
+                Resources.Load<GameObject>(NetSession.NestResource),
+            });
+
+            var mode = NetSession.ResolveMode(joinAddress, out string address);
+            if (mode == NetSession.Mode.Host) StartAsHost();
+            else StartAsClient(address);
+        }
+
+        private void StartAsHost()
+        {
+            if (!session.StartHost(port)) return;
+
+            int seed = seedOverride != 0 ? seedOverride : level.seed;
+            if (!BuildLevel(seed, authority: true)) return;
+
+            var state = session.SpawnLevelState(Level.LastSeed);
+            if (state != null) state.Bind(Level);
+            NotifyLevelReady();
+        }
+
+        private void StartAsClient(string address)
+        {
+            LevelNetState.Spawned += OnLevelStateSpawned;
+            session.StartClient(address, port);
+        }
+
+        private void OnLevelStateSpawned(LevelNetState state)
+        {
+            LevelNetState.Spawned -= OnLevelStateSpawned;
+            if (Level != null) return;
+            if (!BuildLevel(state.Seed, authority: false)) return;
+            state.Bind(Level);
+            NotifyLevelReady();
+        }
+
+        private void OnDestroy() => LevelNetState.Spawned -= OnLevelStateSpawned;
+
+        private bool BuildLevel(int seed, bool authority)
+        {
+            var go = new GameObject("Level");
+            var generator = go.AddComponent<LevelGenerator>(); // agrega el NavMeshSurface por RequireComponent
+            if (!generator.Generate(level, seed, authority)) return false;
+
+            go.GetComponent<NavMeshSurface>().BuildNavMesh();
+            Level = generator;
+            return true;
+        }
+
+        private void NotifyLevelReady()
+        {
+            CurrentLevel = Level;
+            var handlers = LevelReady;
+            LevelReady = null; // cada interesado se ejecuta una vez
+            handlers?.Invoke(Level);
         }
 
         private static void CreateLight()
@@ -50,33 +137,8 @@ namespace Game.Modes
             light.shadows = LightShadows.Soft;
         }
 
-        private LevelGenerator CreateLevel()
-        {
-            var go = new GameObject("Level");
-            var generator = go.AddComponent<LevelGenerator>(); // agrega el NavMeshSurface por RequireComponent
-            int seed = seedOverride != 0 ? seedOverride : level.seed;
-            if (!generator.Generate(level, seed)) return null;
-
-            go.GetComponent<NavMeshSurface>().BuildNavMesh();
-            return generator;
-        }
-
-        private GameObject SpawnPlayer(Transform spawn)
-        {
-            // Apoya la cápsula sobre el piso (la altura queda fija: CharacterMover3D congela Y).
-            float halfHeight = 1f;
-            if (playerPrefab.TryGetComponent(out CapsuleCollider capsule))
-                halfHeight = capsule.height * 0.5f * playerPrefab.transform.localScale.y - capsule.center.y;
-
-            Vector3 position = spawn.position + Vector3.up * (halfHeight + 0.02f);
-            var player = Instantiate(playerPrefab, position, Quaternion.identity);
-            player.name = "Player";
-
-            if (player.TryGetComponent(out PlayerRespawn respawn)) respawn.SetRespawnPoint(spawn);
-            return player;
-        }
-
-        private void CreateCamera(Transform target)
+        /// La cámara arranca sin objetivo: la toma el jugador propio cuando aparece (NetworkPlayer).
+        private void CreateCamera()
         {
             var main = Camera.main;
             GameObject go = main != null ? main.gameObject : new GameObject("Main Camera");
@@ -88,7 +150,6 @@ namespace Game.Modes
             }
 
             if (!go.TryGetComponent(out TopDownCamera follow)) follow = go.AddComponent<TopDownCamera>();
-            follow.Target = target;
             follow.Configure(cameraOffset, cameraPitch, cameraSmoothTime);
         }
     }

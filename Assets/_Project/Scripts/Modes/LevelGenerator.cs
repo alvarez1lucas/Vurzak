@@ -39,10 +39,17 @@ namespace Game.Modes
         private LevelDefinition def;
         private LevelTheme theme;
         private SeededRandom rng;
+        private bool authority = true;
+        private readonly List<DungeonRoom> dungeonRooms = new List<DungeonRoom>();
 
         /// Punto de aparición del jugador en el último nivel generado.
         public Transform PlayerSpawn => transform.Find(ContainerName + "/" + PlayerSpawnName);
         public int LastSeed => lastSeed;
+        /// Salas con encuentros, en orden de generación (mismo orden en todas las máquinas).
+        public IReadOnlyList<DungeonRoom> DungeonRooms => dungeonRooms;
+
+        /// Nido como objeto de red (lo crea Vurzak > Configurar red). Sin red se arma uno local.
+        private const string NetworkNestResource = "Net/Nest";
 
         private class Room
         {
@@ -80,8 +87,13 @@ namespace Game.Modes
         }
 
         /// Genera el nivel. seed 0 = semilla aleatoria. Devuelve false si la definición es inválida.
-        public bool Generate(LevelDefinition levelDefinition, int seed)
+        /// withAuthority = false (cliente en red): misma geometría y puertas, pero sin enemigos ni nidos
+        /// (esos los crea el servidor y llegan por red). Las decisiones al azar se toman igual en los dos
+        /// casos para que la secuencia de la semilla no se desfase y el mapa salga idéntico.
+        public bool Generate(LevelDefinition levelDefinition, int seed, bool withAuthority = true)
         {
+            authority = withAuthority;
+            dungeonRooms.Clear();
             string problem = levelDefinition != null ? levelDefinition.Validate() : "falta el LevelDefinition.";
             if (problem != null)
             {
@@ -261,12 +273,15 @@ namespace Game.Modes
             var spawnPoints = isStart ? new List<Transform>() : CreateSpawnPoints(room, isFinal, footprints);
             Decorate(room, spawnPoints, footprints, isStart);
 
-            var encounters = isStart || def.enemyPrefab == null
-                ? new List<RoomEncounter>()
-                : CreateEncounters(room, spawnPoints, isFinal);
+            // En un cliente la lista queda vacía (los encuentros viven en el servidor), pero el conteo
+            // dice igual si la sala tiene encuentros, para armar sus puertas y su lógica.
+            var encounters = new List<RoomEncounter>();
+            int encounterCount = isStart || def.enemyPrefab == null
+                ? 0
+                : CreateEncounters(room, spawnPoints, isFinal, encounters);
 
             // Sin encuentros (ej. la sala inicial) no hay DungeonRoom que abra las puertas: se quitan.
-            if (encounters.Count == 0)
+            if (encounterCount == 0)
             {
                 foreach (var door in room.Doors) DestroyImmediate(door.gameObject);
                 room.Doors.Clear();
@@ -286,22 +301,32 @@ namespace Game.Modes
 
             var dungeonRoom = logic.AddComponent<DungeonRoom>();
             dungeonRoom.Configure(encounters.ToArray(), room.Doors.ToArray(), lockWhenEntered: true);
+            dungeonRoom.Index = dungeonRooms.Count;
+            dungeonRooms.Add(dungeonRoom);
         }
 
         // ---------- Encuentros ----------
 
         /// Sala normal: oleada de enemigos sueltos o nidos a romper (al azar con la semilla).
         /// Sala final: oleada doble + nidos.
-        private List<RoomEncounter> CreateEncounters(Room room, List<Transform> spawnPoints, bool isFinal)
+        /// Devuelve cuántos encuentros tiene la sala; con autoridad además los crea en 'encounters'.
+        private int CreateEncounters(Room room, List<Transform> spawnPoints, bool isFinal, List<RoomEncounter> encounters)
         {
+            // Primero todas las decisiones al azar, iguales con o sin autoridad (no desfasar la semilla).
+            bool nestRoom = !isFinal && rng.Value < def.nestRoomChance;
+            int nestCount = isFinal ? def.finalRoomNests
+                          : nestRoom ? rng.Range(def.nestsPerRoom.x, def.nestsPerRoom.y + 1)
+                          : 0;
+            var nestPositions = PickNestPositions(spawnPoints, nestCount);
+            int total = (nestRoom ? 0 : 1) + nestPositions.Count;
+            if (!authority) return total;
+
             var root = new GameObject("Encounters");
             root.transform.SetParent(room.Root, false);
 
             // Los enemigos de una sala trabada van por el jugador aunque aparezcan en la otra punta.
             float alertRange = new Vector2(room.HalfX, room.HalfZ).magnitude * 2f;
-            var encounters = new List<RoomEncounter>();
 
-            bool nestRoom = !isFinal && rng.Value < def.nestRoomChance;
             if (!nestRoom)
             {
                 var wave = root.AddComponent<EnemySpawner>();
@@ -310,13 +335,10 @@ namespace Game.Modes
                 encounters.Add(wave);
             }
 
-            int nestCount = isFinal ? def.finalRoomNests
-                          : nestRoom ? rng.Range(def.nestsPerRoom.x, def.nestsPerRoom.y + 1)
-                          : 0;
-            foreach (var position in PickNestPositions(spawnPoints, nestCount))
+            foreach (var position in nestPositions)
                 encounters.Add(CreateNest(root.transform, position, alertRange));
 
-            return encounters;
+            return total;
         }
 
         /// Elige puntos de spawn separados entre sí (ya están fuera del centro y lejos de las puertas).
@@ -337,6 +359,22 @@ namespace Game.Modes
         private MonsterNest CreateNest(Transform parent, Vector3 floorPosition, float alertRange)
         {
             const float radius = 0.8f, halfHeight = 1.2f;
+
+            // En red el nido es un objeto de red que crea el servidor (los clientes lo reciben con su vida).
+            // Va sin padre: un objeto de red no puede colgar de uno común.
+            var networkPrefab = IsNetworkServer ? Resources.Load<GameObject>(NetworkNestResource) : null;
+            if (networkPrefab != null)
+            {
+                var spawned = Instantiate(networkPrefab, floorPosition + Vector3.up * halfHeight, Quaternion.identity);
+                spawned.name = $"Nest_{parent.parent.name}";
+                if (theme.nestMaterial != null) spawned.GetComponent<Renderer>().sharedMaterial = theme.nestMaterial;
+                spawned.GetComponent<StatBlock>().SetBase(StatType.MaxHealth, def.nestHealth); // Health sube con ella
+                var networkNest = spawned.GetComponent<MonsterNest>();
+                networkNest.Configure(def.enemyPrefab, def.difficulty, def.nestSpawnInterval, def.nestMaxAlive, alertRange);
+                spawned.GetComponent<Unity.Netcode.NetworkObject>().Spawn(destroyWithScene: true);
+                return networkNest;
+            }
+
             var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             go.name = "Nest";
             go.transform.SetParent(parent, false);
@@ -554,6 +592,15 @@ namespace Game.Modes
             child = new GameObject(name).transform;
             child.SetParent(parent, false);
             return child;
+        }
+
+        private static bool IsNetworkServer
+        {
+            get
+            {
+                var net = Unity.Netcode.NetworkManager.Singleton;
+                return net != null && net.IsListening && net.IsServer;
+            }
         }
 
         /// Franja junto al borde que no se usa (rocas de la pared + un margen para caminar).

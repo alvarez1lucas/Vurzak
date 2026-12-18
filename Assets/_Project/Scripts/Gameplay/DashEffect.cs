@@ -10,6 +10,8 @@ namespace Game.Gameplay
         [SerializeField] private float speed = 18f;
         [SerializeField] private float duration = 0.15f;
 
+        public override bool MovesCaster => true;
+
         public override void Apply(AbilityContext ctx, GameObject target)
         {
             var receiver = target.GetComponent<IExternalForceReceiver>();

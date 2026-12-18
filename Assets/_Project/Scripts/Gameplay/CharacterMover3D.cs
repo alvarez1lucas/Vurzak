@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using Game.Core;
 
@@ -18,6 +19,23 @@ namespace Game.Gameplay
 
         public bool IsForced => Time.time < forcedUntil;
         public bool IsStunned => Time.time < stunnedUntil;
+
+        /// false en las copias de otros jugadores (en red): el cuerpo lo mueve la red, no la física local.
+        public bool HasAuthority { get; private set; } = true;
+
+        /// En red: empujes y congelamientos que decide el servidor sobre un jugador ajeno se le reenvían
+        /// a su dueño (que es quien lo mueve). Los asigna NetworkPlayer.
+        public Action<Vector3, float> RemoteForce;
+        public Action<float> RemoteStun;
+
+        /// Lo llama NetworkPlayer: sin autoridad el Rigidbody queda kinematic y sigue a la red.
+        public void SetAuthority(bool authority)
+        {
+            HasAuthority = authority;
+            if (body == null) body = GetComponent<Rigidbody>();
+            body.isKinematic = !authority;
+            body.interpolation = authority ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
+        }
 
         private void Awake()
         {
@@ -44,10 +62,19 @@ namespace Game.Gameplay
             forcedVelocity = velocity;
             forcedUntil = Time.time + duration;
         }
-        public void ApplyExternalForce(Vector3 velocity, float duration) => ForceMove(velocity, duration);
+        public void ApplyExternalForce(Vector3 velocity, float duration)
+        {
+            if (!HasAuthority && RemoteForce != null) { RemoteForce(velocity, duration); return; }
+            ForceMove(velocity, duration);
+        }
 
         // Si ya estaba aturdido por más tiempo, se respeta el más largo.
-        public void Stun(float duration) => stunnedUntil = Mathf.Max(stunnedUntil, Time.time + duration);
+        // Se guarda también en la copia del servidor: con eso rechaza habilidades mientras dure.
+        public void Stun(float duration)
+        {
+            stunnedUntil = Mathf.Max(stunnedUntil, Time.time + duration);
+            if (!HasAuthority) RemoteStun?.Invoke(duration);
+        }
 
         /// Gira el modelo para mirar hacia una dirección (se llama desde el controller con la dirección de apuntado).
         public void FaceDirection(Vector3 direction)

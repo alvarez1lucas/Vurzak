@@ -5,8 +5,13 @@ using Game.Core;
 
 namespace Game.Modes
 {
+    public enum RoomState : byte { Idle = 0, Locked = 1, Cleared = 2 }
+
     /// Une uno o más encuentros (oleadas, nidos...) con una o más puertas.
     /// Cuando todos los encuentros de la sala están resueltos, abre las puertas.
+    ///
+    /// En red la sala la maneja el servidor; en los clientes es "remota": no reacciona al trigger
+    /// y sus puertas siguen el estado que llega por red (LevelNetState).
     public class DungeonRoom : MonoBehaviour
     {
         [SerializeField] private RoomEncounter[] encounters;
@@ -17,36 +22,72 @@ namespace Game.Modes
         [SerializeField] private bool lockOnEnter = false;
 
         public event Action Cleared;
-        public bool IsCleared { get; private set; }
+        /// Cambió el estado (servidor): la red lo usa para replicarlo.
+        public event Action<DungeonRoom, RoomState> StateChanged;
 
-        private bool activated;
+        public bool IsCleared => State == RoomState.Cleared;
+        public RoomState State { get; private set; }
+        /// Posición en la lista de salas del nivel (igual en todas las máquinas: generación determinista).
+        public int Index { get; set; } = -1;
+        public bool IsRemote { get; private set; }
+
+        private bool started;
 
         /// Configuración desde código (LevelGenerator).
         public void Configure(RoomEncounter[] roomEncounters, RoomDoor[] roomDoors, bool lockWhenEntered)
         {
-            encounters = roomEncounters;
+            encounters = roomEncounters ?? Array.Empty<RoomEncounter>();
             doors = roomDoors;
             lockOnEnter = lockWhenEntered;
         }
 
+        /// Copia de un cliente: sin lógica propia, solo refleja el estado del servidor.
+        public void SetRemote() => IsRemote = true;
+
         private void Start()
         {
-            foreach (var door in doors)
-            {
-                if (door == null) continue;
-                if (lockOnEnter) door.SetOpenImmediate(true);
-                else door.Close();
-            }
+            started = true;
+            ApplyDoors(immediate: true);
 
-            foreach (var encounter in encounters)
-                if (encounter != null) encounter.Cleared += CheckCleared;
+            if (!IsRemote)
+                foreach (var encounter in encounters)
+                    if (encounter != null) encounter.Cleared += CheckCleared;
 
             if (statusText != null) statusText.gameObject.SetActive(false);
         }
 
+        /// Estado llegado por red (clientes). Antes de Start solo se guarda; Start lo aplica sin animación.
+        public void ApplyRemoteState(RoomState state)
+        {
+            if (!IsRemote || state == State) return;
+            State = state;
+            if (started) ApplyDoors(immediate: false);
+            if (state == RoomState.Cleared) Cleared?.Invoke();
+        }
+
+        private void ApplyDoors(bool immediate)
+        {
+            // Idle con lockOnEnter = puertas abiertas esperando; Locked = cerradas; Cleared = abiertas.
+            bool open = State == RoomState.Cleared || (State == RoomState.Idle && lockOnEnter);
+            foreach (var door in doors)
+            {
+                if (door == null) continue;
+                if (immediate) door.SetOpenImmediate(open);
+                else if (open) door.Open();
+                else door.Close();
+            }
+        }
+
+        private void SetState(RoomState state)
+        {
+            State = state;
+            ApplyDoors(immediate: false);
+            StateChanged?.Invoke(this, state);
+        }
+
         private void CheckCleared()
         {
-            if (IsCleared) return;
+            if (IsCleared || IsRemote) return;
 
             foreach (var encounter in encounters)
             {
@@ -55,10 +96,7 @@ namespace Game.Modes
                 if (!encounter.IsCleared) return; // falta otro encuentro de la sala
             }
 
-            IsCleared = true;
-
-            foreach (var door in doors)
-                if (door != null) door.Open();
+            SetState(RoomState.Cleared);
 
             if (statusText != null)
             {
@@ -71,11 +109,10 @@ namespace Game.Modes
 
         private void OnTriggerEnter(Collider other)
         {
-            if (!lockOnEnter || activated || IsCleared) return;
+            if (IsRemote || !lockOnEnter || State != RoomState.Idle) return;
             var member = other.GetComponentInParent<TeamMember>();
             if (member == null || member.Team != TeamId.Players) return;
 
-            activated = true;
             bool anyStarted = false;
             foreach (var encounter in encounters)
             {
@@ -85,9 +122,7 @@ namespace Game.Modes
             }
 
             if (!anyStarted) { CheckCleared(); return; }
-
-            foreach (var door in doors)
-                if (door != null) door.Close();
+            SetState(RoomState.Locked);
         }
     }
 }

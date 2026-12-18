@@ -13,11 +13,18 @@ namespace Game.Gameplay
         [SerializeField] private List<AbilityEffect> effects = new List<AbilityEffect>();
         [SerializeField] private GameObject vfxPrefab;
 
-        private void Awake() => GetComponent<Health>().Died += OnDied;
+        private Health health;
+
+        private void Awake()
+        {
+            health = GetComponent<Health>();
+            health.Died += OnDied;
+        }
 
         private void OnDied(DamageInfo info)
         {
             if (vfxPrefab != null) Instantiate(vfxPrefab, transform.position, Quaternion.identity);
+            if (health.IsRemote) return; // en red los efectos los aplica el servidor; acá solo el visual
 
             var ctx = new AbilityContext { Caster = gameObject, Origin = transform.position, Direction = Vector3.forward };
             var hits = Physics.OverlapSphere(transform.position, radius);

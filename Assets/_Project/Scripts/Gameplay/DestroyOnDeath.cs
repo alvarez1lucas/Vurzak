@@ -9,7 +9,9 @@ namespace Game.Gameplay
 
         private void Awake()
         {
-            GetComponent<Health>().Died += _ => Destroy(gameObject, delay);
+            var health = GetComponent<Health>();
+            // En red solo destruye el servidor (y eso lo quita de todos los clientes).
+            health.Died += _ => { if (!health.IsRemote) Destroy(gameObject, delay); };
         }
     }
 }
