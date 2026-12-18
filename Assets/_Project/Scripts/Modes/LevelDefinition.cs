@@ -23,6 +23,13 @@ namespace Game.Modes
         [Range(0f, 1f)] public float loopChance = 0.15f;
         public float edgeInset = 1f;
 
+        [Header("Formas de sala")]
+        [Tooltip("Formas posibles; repetir una la hace más probable. Vacío = todas rectangulares.")]
+        public RoomShape[] roomShapes =
+            { RoomShape.Organic, RoomShape.Organic, RoomShape.Circle, RoomShape.Octagon, RoomShape.Rectangle };
+        [Tooltip("Probabilidad de que una sala redonda sea un círculo parejo en vez de un óvalo.")]
+        [Range(0f, 1f)] public float roundRoomChance = 0.5f;
+
         [Header("Decoración")]
         [Tooltip("Metros cuadrados de sala por cada escombro suelto (más bajo = más denso). " +
                  "Las estructuras (columnas, ruinas, anillos) van aparte, por plantilla.")]

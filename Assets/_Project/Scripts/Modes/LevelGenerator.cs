@@ -49,6 +49,7 @@ namespace Game.Modes
             public Vector2Int Cell;
             public Vector3 Center;
             public float HalfX, HalfZ;
+            public RoomOutline Outline;
             public Transform Root;
             public readonly List<Transform> Exits = new List<Transform>();
             public readonly List<RoomDoor> Doors = new List<RoomDoor>();
@@ -167,6 +168,12 @@ namespace Game.Modes
         {
             float width = Mathf.Round(rng.Range(def.roomSizeRange.x, def.roomSizeRange.y));
             float depth = Mathf.Round(rng.Range(def.roomSizeRange.x, def.roomSizeRange.y));
+
+            var shape = def.roomShapes != null && def.roomShapes.Length > 0 ? rng.Pick(def.roomShapes) : RoomShape.Rectangle;
+            // Las redondas a veces son círculos parejos (arena) y a veces óvalos (sala alargada).
+            if (shape != RoomShape.Rectangle && rng.Value < def.roundRoomChance)
+                width = depth = Mathf.Max(width, depth);
+
             byCell[cell] = rooms.Count;
             rooms.Add(new Room
             {
@@ -174,6 +181,7 @@ namespace Game.Modes
                 Center = transform.position + new Vector3(cell.x * def.cellSize, 0f, cell.y * def.cellSize),
                 HalfX = width * 0.5f,
                 HalfZ = depth * 0.5f,
+                Outline = new RoomOutline(shape, width * 0.5f, depth * 0.5f, rng),
             });
         }
 
@@ -207,14 +215,29 @@ namespace Game.Modes
 
         private void CreateRoomShell(Transform container, Room room, int index, string tag)
         {
-            string name = $"Room_{index:00}" + (tag != null ? "_" + tag : "");
+            string name = $"Room_{index:00}_{room.Outline.Shape}" + (tag != null ? "_" + tag : "");
             room.Root = new GameObject(name).transform;
             room.Root.SetParent(container, false);
             room.Root.position = room.Center;
 
-            var floor = CreateBlock("Floor", room.Root, room.Center + Vector3.down * (FloorThickness * 0.5f),
+            GameObject floor;
+            if (room.Outline.Shape == RoomShape.Rectangle)
+            {
+                floor = CreateBlock("Floor", room.Root, room.Center + Vector3.down * (FloorThickness * 0.5f),
                                     Quaternion.identity, new Vector3(room.HalfX * 2f, FloorThickness, room.HalfZ * 2f),
                                     theme.floorMaterial);
+            }
+            else
+            {
+                // Piso con la silueta exacta de la sala (malla plana generada).
+                floor = new GameObject("Floor");
+                floor.transform.SetParent(room.Root, false);
+                var mesh = room.Outline.BuildFloorMesh();
+                floor.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = floor.AddComponent<MeshRenderer>();
+                if (theme.floorMaterial != null) renderer.sharedMaterial = theme.floorMaterial;
+                floor.AddComponent<MeshCollider>().sharedMesh = mesh;
+            }
             SetGroundLayer(floor);
         }
 
@@ -222,14 +245,16 @@ namespace Game.Modes
         {
             float exitWidth = def.corridorWidth + 2f;
 
+            // Las rocas del borde siguen la silueta de la sala, a edgeInset del borde del piso.
+            var loop = room.Outline.Perimeter(def.edgeInset, step: 1.5f);
+            for (int i = 0; i < loop.Count; i++) loop[i] += room.Center;
             var walls = room.Root.gameObject.AddComponent<BoundaryRockGenerator>();
-            walls.Configure(room.Root.Find("Floor").GetComponent<Renderer>(), theme.wallRockPrefabs,
-                            room.Exits.ToArray(), exitWidth);
+            walls.ConfigureLoop(loop.ToArray(), theme.wallRockPrefabs, room.Exits.ToArray(), exitWidth);
             walls.Generate(rng);
 
             // Primero las estructuras (columnas, ruinas, anillos): marcan lo ocupado.
             // Después los spawns y unos pocos escombros, esquivando todo eso.
-            var layout = new RoomLayoutBuilder(room.Root, room.Center, InnerHalfX(room), InnerHalfZ(room), rng, theme);
+            var layout = new RoomLayoutBuilder(room.Root, room.Center, room.Outline, WallInset, rng, theme);
             layout.Build(isStart);
             var footprints = new List<Vector4>(layout.Footprints);
 
@@ -351,6 +376,7 @@ namespace Game.Modes
             for (int attempt = 0; points.Count < count && attempt < count * 40; attempt++)
             {
                 var pos = room.Center + new Vector3(rng.Range(-hx, hx), 0f, rng.Range(-hz, hz));
+                if (!room.Outline.Contains(pos - room.Center, WallInset + 1f)) continue; // fuera de la silueta
                 if (IsNear(pos, room.Exits, 5f) || IsNear(pos, points, 2.5f)) continue;
                 // Ni dentro ni pegado a una estructura (un nido ahí taparía el paso).
                 if (IsInsideFootprint(pos, footprints, 1.5f)) continue;
@@ -394,6 +420,9 @@ namespace Game.Modes
             var scatter = decor.AddComponent<ScatterPatternGenerator>();
             scatter.Configure(theme.DecorOrWalls, new Vector2(innerX, innerZ), count, 5f, clear.ToArray(), 3.5f);
             scatter.SetBlockedAreas(blocked.ToArray());
+            var outline = room.Outline;
+            Vector3 roomCenter = room.Center;
+            scatter.SetAllowedArea(world => outline.Contains(world - roomCenter, WallInset + 1f));
             scatter.Generate(rng);
         }
 
@@ -406,8 +435,11 @@ namespace Game.Modes
             float halfA = alongX ? a.HalfX : a.HalfZ;
             float halfB = alongX ? b.HalfX : b.HalfZ;
 
-            Vector3 doorA = a.Center + dir * halfA;
-            Vector3 doorB = b.Center - dir * halfB;
+            // El pasillo entra medio metro en cada sala: en las salas curvas el borde del piso se aleja
+            // a los costados de la puerta y así no queda ninguna rendija entre piso y pasillo.
+            const float overlap = 0.5f;
+            Vector3 doorA = a.Center + dir * (halfA - overlap);
+            Vector3 doorB = b.Center - dir * (halfB - overlap);
 
             AddExit(a, a.Center + dir * (halfA - def.edgeInset), dir);
             AddExit(b, b.Center - dir * (halfB - def.edgeInset), -dir);
@@ -524,9 +556,12 @@ namespace Game.Modes
             return child;
         }
 
-        /// Medio lado utilizable de la sala (sin la franja de las paredes).
-        private float InnerHalfX(Room room) => room.HalfX - def.edgeInset - 2f;
-        private float InnerHalfZ(Room room) => room.HalfZ - def.edgeInset - 2f;
+        /// Franja junto al borde que no se usa (rocas de la pared + un margen para caminar).
+        private float WallInset => def.edgeInset + 2f;
+
+        /// Medio lado utilizable de la sala sobre los ejes (sin la franja de las paredes).
+        private float InnerHalfX(Room room) => room.HalfX - WallInset;
+        private float InnerHalfZ(Room room) => room.HalfZ - WallInset;
 
         private static bool IsInsideFootprint(Vector3 pos, List<Vector4> footprints, float margin)
         {

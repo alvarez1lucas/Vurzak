@@ -43,6 +43,12 @@ namespace Game.Modes
         /// Evita colocar objetos dentro de estas zonas (ej. ruinas, anillos, columnas ya ubicadas).
         public void SetBlockedAreas(Vector4[] areas) => blockedAreas = areas ?? System.Array.Empty<Vector4>();
 
+        // Filtro opcional de forma (salas redondas u orgánicas): recibe la posición en mundo.
+        private System.Predicate<Vector3> allowedArea;
+
+        /// Solo coloca objetos donde el filtro devuelve true (ej. dentro de la silueta de la sala).
+        public void SetAllowedArea(System.Predicate<Vector3> filter) => allowedArea = filter;
+
         /// Configuración desde código (LevelGenerator): área rectangular centrada en este objeto.
         public void Configure(GameObject[] items, Vector2 size, int count, float minDistance,
                               Transform[] keepClear, float clearRadius)
@@ -121,6 +127,7 @@ namespace Game.Modes
         private bool IsTooCloseToExclusionZones(Vector3 candidateLocal)
         {
             Vector3 worldPos = transform.TransformPoint(candidateLocal);
+            if (allowedArea != null && !allowedArea(worldPos)) return true;
             foreach (var area in blockedAreas)
             {
                 Vector2 d = new Vector2(worldPos.x - area.x, worldPos.z - area.z);

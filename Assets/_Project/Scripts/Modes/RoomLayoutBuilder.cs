@@ -12,9 +12,16 @@ namespace Game.Modes
     /// - Todo lo que se construye queda en Footprints (xyz = centro, w = radio) para que los spawns,
     ///   los nidos y los escombros no caigan encima.
     /// - Todo el azar sale del SeededRandom del nivel: misma semilla, misma sala.
+    /// - Respeta la silueta de la sala (RoomOutline): cada forma tiene sus plantillas compatibles
+    ///   y ninguna pieza queda fuera del borde.
     public class RoomLayoutBuilder
     {
-        public enum Template { Plaza, ColumnHall, Ruins, FacingArcs, StartPlaza }
+        public enum Template { Plaza, ColumnHall, Ruins, FacingArcs, Arena, StartPlaza }
+
+        // Plantillas que tienen sentido en cada forma (ej. hileras de columnas en una sala redonda, no).
+        private static readonly Template[] RectangleTemplates = { Template.Plaza, Template.ColumnHall, Template.Ruins, Template.FacingArcs };
+        private static readonly Template[] OctagonTemplates = { Template.Plaza, Template.ColumnHall, Template.Arena, Template.FacingArcs };
+        private static readonly Template[] RoundTemplates = { Template.Plaza, Template.Arena, Template.Ruins, Template.FacingArcs };
 
         private const float AxisClearance = 3f;  // media franja libre sobre los ejes puerta-centro
         private const float ColumnRadius = 0.6f;
@@ -25,7 +32,9 @@ namespace Game.Modes
 
         private readonly Transform root;
         private readonly Vector3 center;
-        private readonly float hx, hz; // medio interior utilizable
+        private readonly RoomOutline outline;
+        private readonly float inset;   // franja de las paredes que no se usa
+        private readonly float hx, hz;  // medio interior utilizable sobre los ejes
         private readonly SeededRandom rng;
         private readonly LevelTheme theme;
         private readonly GameObject[] rockPrefabs;
@@ -34,15 +43,17 @@ namespace Game.Modes
         public IReadOnlyList<Vector4> Footprints => footprints;
         public Template Chosen { get; private set; }
 
-        public RoomLayoutBuilder(Transform parent, Vector3 roomCenter, float innerHalfX, float innerHalfZ,
+        public RoomLayoutBuilder(Transform parent, Vector3 roomCenter, RoomOutline roomOutline, float wallInset,
                                  SeededRandom random, LevelTheme levelTheme)
         {
             root = new GameObject("Layout").transform;
             root.SetParent(parent, false);
             root.position = roomCenter;
             center = roomCenter;
-            hx = innerHalfX;
-            hz = innerHalfZ;
+            outline = roomOutline;
+            inset = wallInset;
+            hx = outline.HalfX - inset;
+            hz = outline.HalfZ - inset;
             rng = random;
             theme = levelTheme;
             rockPrefabs = levelTheme.DecorOrWalls;
@@ -50,7 +61,13 @@ namespace Game.Modes
 
         public void Build(bool isStart)
         {
-            Chosen = isStart ? Template.StartPlaza : (Template)rng.Range(0, 4);
+            var pool = outline.Shape switch
+            {
+                RoomShape.Rectangle => RectangleTemplates,
+                RoomShape.Octagon => OctagonTemplates,
+                _ => RoundTemplates,
+            };
+            Chosen = isStart ? Template.StartPlaza : rng.Pick(pool);
             root.name = $"Layout_{Chosen}";
 
             switch (Chosen)
@@ -60,6 +77,7 @@ namespace Game.Modes
                 case Template.ColumnHall: ColumnHall(); break;
                 case Template.Ruins: Ruins(); break;
                 case Template.FacingArcs: FacingArcs(); break;
+                case Template.Arena: Arena(); break;
             }
         }
 
@@ -102,8 +120,10 @@ namespace Game.Modes
         /// Paredes rotas de alturas distintas, con una entrada mirando al centro.
         private void Ruins()
         {
-            float maxHalfX = Mathf.Min(hx * 0.5f - AxisClearance, 6f);
-            float maxHalfZ = Mathf.Min(hz * 0.5f - AxisClearance, 6f);
+            const float fraction = 0.55f;
+            Vector3 c = Abs(QuadrantPoint(fraction));
+            float maxHalfX = Mathf.Min(c.x - AxisClearance, 6f);
+            float maxHalfZ = Mathf.Min(c.z - AxisClearance, 6f);
             float halfW = rng.Range(Mathf.Min(3f, maxHalfX), maxHalfX);
             float halfD = rng.Range(Mathf.Min(3f, maxHalfZ), maxHalfZ);
             bool fourCorners = rng.Value < 0.3f;
@@ -111,7 +131,15 @@ namespace Game.Modes
             // Misma "semilla de forma" para todas las copias: así son espejo una de otra.
             int shapeSeed = rng.Range(1, int.MaxValue);
 
-            foreach (var q in Quadrants(0.5f))
+            // En salas redondas la esquina exterior de la ruina puede tocar el borde: se achica hasta que entre.
+            for (int i = 0; i < 12 && !Inside(c + new Vector3(halfW, 0f, halfD), 1.5f); i++)
+            {
+                halfW *= 0.9f;
+                halfD *= 0.9f;
+            }
+            if (halfW < 2f || halfD < 2f) { Arena(); return; } // no hay lugar para una ruina con sentido
+
+            foreach (var q in Quadrants(fraction))
             {
                 bool onMain = Mathf.Sign(q.x) == Mathf.Sign(q.z);
                 if (!fourCorners && onMain != mainDiagonal) continue;
@@ -124,11 +152,15 @@ namespace Game.Modes
         /// Semicírculos abiertos hacia el centro en cuadrantes opuestos (o los cuatro): se entra y se sale.
         private void FacingArcs()
         {
-            float radius = Mathf.Min(Mathf.Min(hx, hz) * 0.5f - AxisClearance, 6f);
+            const float fraction = 0.55f;
+            Vector3 c = Abs(QuadrantPoint(fraction));
+            float radius = Mathf.Min(Mathf.Min(c.x, c.z) - AxisClearance, 6f);
+            // Que el lomo del arco no se meta en la pared de la sala.
+            for (int i = 0; i < 12 && !Inside(c + c.normalized * radius, 1.5f); i++) radius *= 0.9f;
             bool fourCorners = rng.Value < 0.5f;
             bool mainDiagonal = rng.Value < 0.5f;
 
-            foreach (var q in Quadrants(0.5f))
+            foreach (var q in Quadrants(fraction))
             {
                 bool onMain = Mathf.Sign(q.x) == Mathf.Sign(q.z);
                 if (!fourCorners && onMain != mainDiagonal) continue;
@@ -138,10 +170,28 @@ namespace Game.Modes
             if (rng.Value < 0.5f) Column(Vector3.zero);
         }
 
+        /// Arena: anillo grande de columnas siguiendo la forma de la sala, con un centro despejado
+        /// (a veces un monolito). Para pelear en círculo y usar las columnas de cobertura.
+        private void Arena()
+        {
+            int count = rng.Value < 0.5f ? 8 : 12;
+            float fraction = rng.Range(0.5f, 0.62f);
+            float offset = 180f / count; // ninguna columna sobre los ejes de las puertas
+            for (int i = 0; i < count; i++)
+            {
+                float a = (offset + 360f / count * i) * Mathf.Deg2Rad;
+                float r = outline.InnerRadius(a, inset) * fraction;
+                Column(new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r);
+            }
+
+            if (rng.Value < 0.4f) ColumnRing(Vector3.zero, 2.2f, 4, angleOffset: 45f);
+        }
+
         // ---------- Piezas ----------
 
         private void Column(Vector3 local)
         {
+            if (!Inside(local, ColumnRadius + 1.5f)) return; // hileras recortadas por la forma de la sala
             GameObject go;
             if (theme.columnPrefab != null)
             {
@@ -257,13 +307,27 @@ namespace Game.Modes
 
         // ---------- Helpers ----------
 
-        /// Puntos simétricos en los cuatro cuadrantes, a 'fraction' del medio interior.
+        /// Punto del cuadrante (+,+) sobre la diagonal de la sala, a 'fraction' del borde interior.
+        /// En un rectángulo es (hx, hz) * fraction; en salas redondas queda más cerca del centro.
+        private Vector3 QuadrantPoint(float fraction)
+        {
+            float a = Mathf.Atan2(hz, hx);
+            float r = outline.InnerRadius(a, inset) * fraction;
+            return new Vector3(Mathf.Cos(a) * r, 0f, Mathf.Sin(a) * r);
+        }
+
+        /// El mismo punto espejado en los cuatro cuadrantes.
         private IEnumerable<Vector3> Quadrants(float fraction)
         {
+            Vector3 p = QuadrantPoint(fraction);
             foreach (float sx in new[] { 1f, -1f })
                 foreach (float sz in new[] { 1f, -1f })
-                    yield return new Vector3(sx * hx * fraction, 0f, sz * hz * fraction);
+                    yield return new Vector3(sx * p.x, 0f, sz * p.z);
         }
+
+        private bool Inside(Vector3 local, float margin) => outline.Contains(local, inset + margin);
+
+        private static Vector3 Abs(Vector3 v) => new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
 
         private GameObject Block(PrimitiveType type, string name, Vector3 local, Quaternion rotation, Vector3 scale,
                                  Transform parent = null)

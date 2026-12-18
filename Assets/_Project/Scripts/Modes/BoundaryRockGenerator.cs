@@ -39,6 +39,18 @@ namespace Game.Modes
             exitWidth = exitGapWidth;
         }
 
+        // Contorno cerrado en coordenadas de mundo (ya con el margen aplicado). Si está, reemplaza al rectángulo del Ground.
+        private Vector3[] loop;
+
+        /// Configuración para salas de cualquier forma: las rocas siguen el contorno dado (en mundo).
+        public void ConfigureLoop(Vector3[] worldLoop, GameObject[] rocks, Transform[] exits, float exitGapWidth)
+        {
+            loop = worldLoop;
+            rockPrefabs = rocks;
+            exitMarkers = exits;
+            exitWidth = exitGapWidth;
+        }
+
         [ContextMenu("Generate Boundary Rocks")]
         public void Generate() => Generate(new SeededRandom(SeededRandom.NewSeed()));
 
@@ -46,7 +58,8 @@ namespace Game.Modes
         public void Generate(SeededRandom random)
         {
             rng = random;
-            if (groundRenderer == null || rockPrefabs == null || rockPrefabs.Length == 0)
+            bool hasLoop = loop != null && loop.Length >= 3;
+            if ((!hasLoop && groundRenderer == null) || rockPrefabs == null || rockPrefabs.Length == 0)
             {
                 Debug.LogWarning("BoundaryRockGenerator: falta el Ground o los prefabs de roca.", this);
                 return;
@@ -56,6 +69,12 @@ namespace Game.Modes
 
             var container = new GameObject(ContainerName).transform;
             container.SetParent(transform, false);
+
+            if (hasLoop)
+            {
+                PlaceAlongLoop(container);
+                return;
+            }
 
             Bounds b = groundRenderer.bounds;
             float minX = b.min.x + edgeInset;
@@ -78,23 +97,52 @@ namespace Game.Modes
             for (int i = 0; i <= count; i++)
             {
                 float t = count == 0 ? 0f : (float)i / count;
-                Vector3 pos = Vector3.Lerp(from, to, t);
-
-                if (IsInsideAnyExit(pos)) continue;       // hueco garantizado para la puerta
-                if (rng.Value < gapChance) continue;    // hueco aleatorio opcional
-
-                pos += new Vector3(rng.Range(-jitter, jitter), 0f, rng.Range(-jitter, jitter));
-
-                var prefab = rng.Pick(rockPrefabs);
-                var rock = GeneratorUtils.InstantiatePrefab(prefab, container);
-                rock.transform.position = pos;
-                rock.transform.rotation = randomizeYRotation
-                    ? Quaternion.Euler(0f, rng.Range(0f, 360f), 0f)
-                    : Quaternion.identity;
-
-                float scale = rng.Range(scaleRange.x, scaleRange.y);
-                rock.transform.localScale = prefab.transform.localScale * scale;
+                PlaceRock(container, Vector3.Lerp(from, to, t));
             }
+        }
+
+        /// Recorre el contorno cerrado por longitud y pone una roca cada 'spacing' metros
+        /// (parejo aunque los tramos sean de distinto largo, y sin duplicar en los vértices).
+        private void PlaceAlongLoop(Transform container)
+        {
+            float total = 0f;
+            for (int i = 0; i < loop.Length; i++) total += Vector3.Distance(loop[i], loop[(i + 1) % loop.Length]);
+            int count = Mathf.Max(3, Mathf.RoundToInt(total / spacing));
+            float step = total / count;
+
+            int segment = 0;
+            float segmentStart = 0f;
+            for (int k = 0; k < count; k++)
+            {
+                float distance = k * step;
+                float segmentLength = Vector3.Distance(loop[segment], loop[(segment + 1) % loop.Length]);
+                while (distance > segmentStart + segmentLength && segment < loop.Length - 1)
+                {
+                    segmentStart += segmentLength;
+                    segment++;
+                    segmentLength = Vector3.Distance(loop[segment], loop[(segment + 1) % loop.Length]);
+                }
+                float t = segmentLength > 1e-4f ? (distance - segmentStart) / segmentLength : 0f;
+                PlaceRock(container, Vector3.Lerp(loop[segment], loop[(segment + 1) % loop.Length], t));
+            }
+        }
+
+        private void PlaceRock(Transform container, Vector3 pos)
+        {
+            if (IsInsideAnyExit(pos)) return;       // hueco garantizado para la puerta
+            if (rng.Value < gapChance) return;      // hueco aleatorio opcional
+
+            pos += new Vector3(rng.Range(-jitter, jitter), 0f, rng.Range(-jitter, jitter));
+
+            var prefab = rng.Pick(rockPrefabs);
+            var rock = GeneratorUtils.InstantiatePrefab(prefab, container);
+            rock.transform.position = pos;
+            rock.transform.rotation = randomizeYRotation
+                ? Quaternion.Euler(0f, rng.Range(0f, 360f), 0f)
+                : Quaternion.identity;
+
+            float scale = rng.Range(scaleRange.x, scaleRange.y);
+            rock.transform.localScale = prefab.transform.localScale * scale;
         }
 
         private bool IsInsideAnyExit(Vector3 pos)
