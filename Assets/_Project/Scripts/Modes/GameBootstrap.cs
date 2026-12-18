@@ -53,7 +53,9 @@ namespace Game.Modes
             LevelReady = null;
         }
 
-        private void Awake()
+        // Start y no Awake: Netcode registra sus mensajes de red justo después de los Awake de la escena
+        // (RuntimeInitializeOnLoad "AfterSceneLoad"); iniciar el host antes falla con "Allowed Count: 0".
+        private void Start()
         {
             if (level == null || playerPrefab == null)
             {
